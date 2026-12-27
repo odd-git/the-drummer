@@ -21,6 +21,7 @@ struct SectionSettings
     float ghost = 0.5f;
     bool hatAuto = true;                      // hi-hat as played (opens a little when loud)
     float hatOpen = 0.5f;                     // used when not auto: 0 closed .. 1 open
+    bool follow = false;                      // the kick plays what Follow heard
     int seed = 1;
 };
 
@@ -33,9 +34,11 @@ namespace PerformanceEngine
 
     // Note-ons of one section, ppq from the section start, unsorted. Pure:
     // the same arguments give the same notes. afterFill = the section right
-    // before ends with a fill, so this one lands on a crash.
+    // before ends with a fill, so this one lands on a crash. heard = for each
+    // bar the 16th steps Follow heard (bit n = step n, 0 = nothing heard).
     std::vector<DrumEvent> renderSection (const DrummerStyle&, const PercussionStyle&,
-                                          const SectionSettings&, int bars, bool afterFill);
+                                          const SectionSettings&, int bars, bool afterFill,
+                                          const std::vector<juce::uint16>& heard = {});
 
     // Sorts the note-ons and adds a note-off after each.
     void finish (Performance&);

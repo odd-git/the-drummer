@@ -3,12 +3,14 @@
 #include "JuceHeader.h"
 #include "SoundFontManager.h"
 #include "Arrangement.h"
+#include "Follow.h"
 #include <array>
 #include <atomic>
 
 class JdrummerAudioProcessor : public juce::AudioProcessor,
                                private juce::ValueTree::Listener,
-                               private juce::AsyncUpdater
+                               private juce::AsyncUpdater,
+                               private juce::Timer
 {
 public:
     JdrummerAudioProcessor();
@@ -80,6 +82,12 @@ public:
 
     std::function<void()> onKitLoaded;   // after setStateInformation loaded a kit
 
+    // Follow: the sidechain input is on, and the bars heard so far go into
+    // the arrangement's follow map (a timer calls this; tests call it directly).
+    bool isSidechainOn() const { auto* bus = getBus (true, 0); return bus != nullptr && bus->isEnabled(); }
+    void pollFollow();
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override;
+
     // Editor size relative to its base size, kept with the project.
     void setUiScale (float s) { uiScale = s; }
     float getUiScale() const { return uiScale; }
@@ -89,12 +97,14 @@ private:
 
     void collectGenerated (double fromPpq, double toPpq, double samplesPerPpq, int sampleBase);
     void handleAsyncUpdate() override { rebuildPerformance(); }
+    void timerCallback() override { pollFollow(); }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { triggerAsyncUpdate(); }
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { triggerAsyncUpdate(); }
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { triggerAsyncUpdate(); }
     void addBlockEvent (BlockEvent e);
 
     SoundFontManager soundFontManager;
+    FollowListener follow;
     juce::SharedResourcePointer<DrummerLibrary> library;
     juce::UndoManager undoManager;
     juce::ValueTree arrangement;

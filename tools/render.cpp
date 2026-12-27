@@ -36,6 +36,7 @@ struct Host
     juce::AudioBuffer<float> out;
     std::vector<std::pair<juce::int64, juce::MidiMessage>> midiOut;   // absolute sample
     juce::int64 sample = 0;
+    std::function<void (juce::AudioBuffer<float>&, juce::int64)> input;   // fills the sidechain, if on
 
     Host()
     {
@@ -53,6 +54,8 @@ struct Host
         {
             juce::MidiBuffer midi;
             buf.clear();
+            if (input)
+                input (buf, sample);
             proc.processBlock (buf, midi);
             for (const auto m : midi)
                 midiOut.push_back ({ sample + m.samplePosition, m.getMessage() });
@@ -421,6 +424,64 @@ void checkEngine()
             "saved state restores drummer, sections and kit (" + juce::String ((int) pa.size()) + " events)");
 }
 
+// Follow: hits on known 16ths in the sidechain end up in the follow map, and
+// a section that follows plays its kick there.
+void checkFollow()
+{
+    Host h;
+    auto layout = h.proc.getBusesLayout();
+    layout.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+    expect (h.proc.setBusesLayout (layout) && h.proc.isSidechainOn(), "the sidechain input turns on");
+    h.proc.prepareToPlay (kRate, kBlock);
+
+    const juce::uint16 a = 0b0000'0100'0100'1001, b = 0b0100'1001'0000'0001;   // steps 0 3 6 10 | 0 8 11 14
+    const double perStep = h.samplesPerPpq() / 4.0;
+    juce::Random noise (7);
+    h.input = [&] (juce::AudioBuffer<float>& buf, juce::int64 at)
+    {
+        for (int i = 0; i < buf.getNumSamples(); ++i)
+        {
+            const auto step = (juce::int64) ((double) (at + i) / perStep);
+            const double into = (double) (at + i) - (double) step * perStep;
+            const auto steps = (step / 16) % 2 == 0 ? a : b;
+            const float x = ((steps >> (step % 16)) & 1) != 0 && into < 1500.0
+                                ? 0.5f * (noise.nextFloat() * 2.0f - 1.0f) * (float) std::exp (-into / 400.0) : 0.0f;
+            for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+                buf.setSample (ch, i, x);
+        }
+    };
+    h.run ((int) (17.0 * h.samplesPerPpq() / kBlock));   // 4 bars and a beat from bar 1
+    h.proc.pollFollow();
+
+    auto arr = h.proc.getArrangement();
+    const auto map = Arrangement::followMap (arr);
+    const bool heard = map.size() >= 4 && map[0] == a && map[1] == b && map[2] == a && map[3] == b;
+    juce::String got;
+    for (int m : map)
+        got << juce::String::toHexString (m) << " ";
+    expect (heard, "follow hears the sidechain's hits bar by bar (" + got.trim() + ")");
+
+    // kicks of the verse, by bar, as 16th steps
+    auto kicks = [&] (float x)
+    {
+        auto verse = Arrangement::sections (arr)[0];
+        verse.setProperty (Arrangement::id::follow, true, nullptr);
+        for (auto [n, v] : { std::pair<const char*, float> { "x", x }, { "fills", 0.0f }, { "swing", 0.0f }, { "feel", 0.0f } })
+            verse.setProperty (n, v, nullptr);
+        h.proc.rebuildPerformance();
+        std::array<int, 8> steps {};
+        for (const auto& e : h.proc.getPerformance()->events)
+            if (e.note == 36 && e.velocity > 0 && e.ppq < 32.0)
+                steps[(size_t) (e.ppq / 4.0)] |= 1 << ((int) std::lround (e.ppq * 4.0) % 16);
+        return steps;
+    };
+    const auto complex = kicks (1.0f);
+    expect (complex[0] == a && complex[1] == b && complex[2] == a && complex[3] == b && complex[5] != 0,
+            "a section that follows kicks on what was heard, its own kick where nothing was");
+    const auto simple = kicks (0.0f);
+    expect (simple[0] == (a & 0x5555) && simple[1] == (b & 0x5555), "simple follows only the 8ths");
+}
+
 // One 4-bar section per preset, at the drummer's tempo and with its kit.
 int renderDrummer (const juce::String& drummerId, const juce::File& wavFile)
 {
@@ -477,6 +538,7 @@ int main (int argc, char** argv)
         checkKitSwap();
         checkEditor();
         checkEngine();
+        checkFollow();
         std::printf ("%s\n", failures == 0 ? "all checks passed" : "CHECKS FAILED");
         return failures == 0 ? 0 : 1;
     }

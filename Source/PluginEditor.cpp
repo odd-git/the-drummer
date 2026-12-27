@@ -130,6 +130,7 @@ void JdrummerAudioProcessorEditor::timerCallback()
 {
     processor.forEachTriggeredNote ([this] (int note) { if (kitShown) kitView.showHit (note); });
     lane.update();
+    sectionEditor.updateFollowStatus();
 
     const double ppq = processor.getPlayPositionPpq();
     positionLabel.setText (processor.isPlaying()

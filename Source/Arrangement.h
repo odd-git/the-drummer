@@ -5,7 +5,7 @@
 // The drummer's part as a ValueTree, saved with the project and edited
 // through an UndoManager:
 //
-//   Arrangement { drummer, fillsLocked, swingLocked }
+//   Arrangement { drummer, fillsLocked, swingLocked, followMap }
 //     Section { name, start (bar, 0-based), length (bars), seed, preset, <settings> } ...
 //
 // A setting missing from a Section has the SectionSettings default.
@@ -15,7 +15,8 @@ namespace Arrangement
     {
         static const juce::Identifier arrangement ("Arrangement"), section ("Section"),
             drummer ("drummer"), fillsLocked ("fillsLocked"), swingLocked ("swingLocked"),
-            name ("name"), start ("start"), length ("length"), seed ("seed"), preset ("preset");
+            name ("name"), start ("start"), length ("length"), seed ("seed"), preset ("preset"),
+            follow ("follow"), followMap ("followMap");
     }
 
     SectionSettings settingsOf (const juce::ValueTree& section);
@@ -30,6 +31,12 @@ namespace Arrangement
 
     // Every section rendered into one performance (message thread).
     std::shared_ptr<Performance> render (const juce::ValueTree& arrangement, const DrummerLibrary&);
+
+    // What Follow heard, bar by bar from the start of the song: the 16th steps
+    // with a hit, -1 where it has not listened yet. Not undoable: it is what the
+    // track plays, not an edit.
+    std::vector<int> followMap (const juce::ValueTree& arrangement);
+    void setFollowBar (juce::ValueTree arrangement, int bar, int steps);
 
     // Editing. Sections never overlap; the gaps between them are silence.
     std::vector<juce::ValueTree> sections (const juce::ValueTree& arrangement);   // by start

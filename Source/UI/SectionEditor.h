@@ -15,6 +15,7 @@ public:
 
     void setSections (const juce::Array<juce::ValueTree>&);
     void refresh();   // controls from the first section (also after a drummer change)
+    void updateFollowStatus();   // timer: the sidechain can be turned on in the host at any time
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -37,7 +38,8 @@ private:
     StepSlider percVar, timeVar, ksVar;
     juce::Slider fills, swing, feel, ghost, hatOpen;
     LockButton fillsLock, swingLock;
-    juce::TextButton swing8, swing16, hatAuto, refreshButton { "Refresh" };
+    juce::TextButton swing8, swing16, hatAuto, refreshButton { "Refresh" }, followButton;
+    juce::Label followStatus;
 
     std::vector<std::pair<juce::Rectangle<int>, juce::String>> labels;   // headings (upper case) and knob names
 };

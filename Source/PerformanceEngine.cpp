@@ -106,7 +106,8 @@ int PerformanceEngine::fillBeats (const SectionSettings& s, int bar, int bars)
 }
 
 std::vector<DrumEvent> PerformanceEngine::renderSection (const DrummerStyle& style, const PercussionStyle& perc,
-                                                         const SectionSettings& s, int bars, bool afterFill)
+                                                         const SectionSettings& s, int bars, bool afterFill,
+                                                         const std::vector<juce::uint16>& heard)
 {
     std::vector<DrumEvent> out;
     const float percThreshold = 0.35f * (1.0f - s.x);
@@ -137,6 +138,11 @@ std::vector<DrumEvent> PerformanceEngine::renderSection (const DrummerStyle& sty
 
         if (s.kickSnare && ks != nullptr)
         {
+            // Follow: the track's hits replace the drummer's kick, at its usual loudness
+            const juce::uint16 follow = s.follow && bar < (int) heard.size() ? heard[(size_t) bar] : 0;
+            float kickSum = 0.0f;
+            int kicks = 0;
+
             // half time: a source bar stretched over two bars; double: twice in one
             const int srcBar = s.ksTime < 0 ? bar - bar % 2 : bar;
             rowHits (*ks, s, srcBar, DrummerStyle::kickSnare, [&] (const StyleHit& h)
@@ -144,6 +150,12 @@ std::vector<DrumEvent> PerformanceEngine::renderSection (const DrummerStyle& sty
                 if (isGhost (h) && ! ghostKept (h, srcBar))
                     return;
                 const float vel = ghostVel (h);
+                if (follow != 0 && h.note == 36)
+                {
+                    kickSum += vel;
+                    ++kicks;
+                    return;
+                }
                 auto put = [&] (double pos, double dt)
                 {
                     if (! (landing && h.note == 36 && pos < 0.01))
@@ -163,6 +175,11 @@ std::vector<DrumEvent> PerformanceEngine::renderSection (const DrummerStyle& sty
                 else
                     put (h.pos, h.dt);
             });
+
+            const float kickVel = kicks > 0 ? kickSum / (float) kicks : 100.0f;
+            for (int step = 0; step < 16; ++step)   // simple keeps the 8ths, complex adds the 16ths
+                if (((follow >> step) & 1) != 0 && (step % 2 == 0 || s.x >= 0.5f) && ! (landing && step == 0))
+                    place (step * 0.25, 36, step % 4 == 0 ? kickVel : kickVel * 0.85f, 0.0);
         }
 
         if (s.timeOn && tv != nullptr)

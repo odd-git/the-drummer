@@ -40,7 +40,9 @@ JdrummerAudioProcessor::JdrummerAudioProcessor()
     : AudioProcessor ([]
       {
           // Main stereo out plus one optional stereo bus per kit piece (multi-out).
-          auto buses = BusesProperties().withOutput ("Main", juce::AudioChannelSet::stereo(), true);
+          // Off by default: the sidechain Follow listens to.
+          auto buses = BusesProperties().withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)
+                                        .withOutput ("Main", juce::AudioChannelSet::stereo(), true);
           for (int g = 0; g < SoundFontManager::NUM_GROUPS; ++g)
               buses = buses.withOutput (busName (g), juce::AudioChannelSet::stereo(), false);
           return buses;
@@ -65,10 +67,12 @@ JdrummerAudioProcessor::JdrummerAudioProcessor()
     arrangement.addListener (this);
     rebuildPerformance();
     setPreviewLoop (0.0, performance->lengthPpq);   // the editor narrows it to the selected sections
+    startTimerHz (5);
 }
 
 JdrummerAudioProcessor::~JdrummerAudioProcessor()
 {
+    stopTimer();
     arrangement.removeListener (this);
     cancelPendingUpdate();
 }
@@ -94,6 +98,7 @@ void JdrummerAudioProcessor::prepareToPlay (double newSampleRate, int samplesPer
 {
     sampleRate = newSampleRate;
     soundFontManager.prepare (newSampleRate, samplesPerBlock);
+    follow.prepare (newSampleRate);
     midiOut.ensureSize (4096);
     expectedPpq = -1.0;
 }
@@ -102,6 +107,9 @@ bool JdrummerAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
 {
     if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
         return false;
+    for (const auto& in : layouts.inputBuses)
+        if (in.size() > 2)
+            return false;
     for (int i = 1; i < layouts.outputBuses.size(); ++i)
         if (! layouts.outputBuses[i].isDisabled() && layouts.outputBuses[i] != juce::AudioChannelSet::stereo())
             return false;
@@ -142,7 +150,6 @@ void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 {
     juce::ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
-    buffer.clear();
     numBlockEvents = 0;
     midiOut.clear();
     exchange.update (audioPerformance);
@@ -162,6 +169,8 @@ void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const double blockPpq = numSamples / samplesPerPpq;
     const bool running = hostPlaying || previewPlaying;
 
+    if (! hostPlaying)
+        follow.stop (expectedPpq);
     if (wasRunning && ! running)
     {
         soundFontManager.allNotesOff();
@@ -178,9 +187,12 @@ void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             from = expectedPpq;
         else if (expectedPpq >= 0.0)
         {
+            follow.stop (expectedPpq);
             soundFontManager.allNotesOff();
             midiOut.addEvent (juce::MidiMessage::allNotesOff (kMidiOutChannel), 0);
         }
+        if (isSidechainOn())
+            follow.process (getBusBuffer (buffer, true, 0), from, samplesPerPpq);
         collectGenerated (from, from + blockPpq, samplesPerPpq, 0);
         expectedPpq = from + blockPpq;
         playPositionPpq = from;
@@ -204,6 +216,7 @@ void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     }
     wasRunning = running;
     playing = running;
+    buffer.clear();   // the sidechain shares channels with the outputs: heard above, now silence
 
     // Pads and incoming MIDI play the kit too (not echoed to MIDI out).
     padFifo.read (padFifo.getNumReady()).forEach ([&] (int i)
@@ -251,6 +264,22 @@ void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     soundFontManager.render (buffer, rendered, numSamples - rendered, busChannels);
 
     midiMessages.swapWith (midiOut);
+}
+
+void JdrummerAudioProcessor::pollFollow()
+{
+    follow.forEachHeardBar ([this] (const FollowListener::HeardBar& b) { Arrangement::setFollowBar (arrangement, b.bar, b.steps); });
+}
+
+juce::VST3ClientExtensions* JdrummerAudioProcessor::getVST3ClientExtensions()
+{
+    // The only audio input is a sidechain (an aux bus), not a main input.
+    struct SidechainOnly : juce::VST3ClientExtensions
+    {
+        bool getPluginHasMainInput() const override { return false; }
+    };
+    static SidechainOnly extensions;
+    return &extensions;
 }
 
 juce::AudioProcessorEditor* JdrummerAudioProcessor::createEditor()

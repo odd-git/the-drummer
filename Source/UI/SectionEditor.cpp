@@ -121,6 +121,34 @@ SectionEditor::SectionEditor (JdrummerAudioProcessor& p)
             s.setProperty (id::seed, Arrangement::nextSeed (arrangement), &processor.getUndoManager());
     };
     addAndMakeVisible (refreshButton);
+
+    makePill (followButton, "Follow", "The kick follows the track routed to the sidechain input; the snare keeps the backbeat. "
+                                      "The drummer learns a bar by hearing it once, from start to end");
+    followButton.onClick = [this]
+    {
+        begin();
+        for (auto s : sections)   // not a preset setting: the preset stays lit
+            s.setProperty (id::follow, followButton.getToggleState(), &processor.getUndoManager());
+    };
+    addAndMakeVisible (followButton);
+    followStatus.setFont (Theme::font (12.0f));
+    followStatus.setColour (juce::Label::textColourId, Theme::dim);
+    addAndMakeVisible (followStatus);
+}
+
+void SectionEditor::updateFollowStatus()
+{
+    juce::String text = "No sidechain input";
+    if (processor.isSidechainOn() && ! sections.isEmpty())
+    {
+        const int start = sections[0][id::start], length = sections[0][id::length];
+        const auto map = Arrangement::followMap (arrangement);
+        int heard = 0;
+        for (int bar = start; bar < start + length && bar < (int) map.size(); ++bar)
+            heard += map[(size_t) bar] >= 0;
+        text = "Heard " + juce::String (heard) + " of " + juce::String (length) + " bars";
+    }
+    followStatus.setText (text, juce::dontSendNotification);
 }
 
 SectionEditor::~SectionEditor()
@@ -239,6 +267,8 @@ void SectionEditor::refresh()
     hatAuto.setToggleState (s.hatAuto, none);
     swing8.setToggleState (s.swingGrid != 16, none);
     swing16.setToggleState (s.swingGrid == 16, none);
+    followButton.setToggleState (s.follow, none);
+    updateFollowStatus();
     fillsLock.setToggleState ((bool) arrangement[id::fillsLocked], none);
     swingLock.setToggleState ((bool) arrangement[id::swingLocked], none);
 }
@@ -338,4 +368,9 @@ void SectionEditor::resized()
     hatAuto.setBounds (hatRest.removeFromTop (22).withSizeKeepingCentre (56, 22));
 
     refreshButton.setBounds (knobCol.removeFromBottom (30).withSizeKeepingCentre (120, 30));
+    knobCol.removeFromBottom (8);
+    auto followRow = knobCol.removeFromBottom (28);
+    followButton.setBounds (followRow.removeFromLeft (84));
+    followRow.removeFromLeft (8);
+    followStatus.setBounds (followRow);
 }

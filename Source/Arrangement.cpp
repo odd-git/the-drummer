@@ -22,6 +22,7 @@ SectionSettings Arrangement::settingsOf (const juce::ValueTree& v)
     b ("tambourine", s.tambourine); b ("shaker", s.shaker); b ("clap", s.clap); i ("percVar", s.percVar);
     f ("fills", s.fills); f ("swing", s.swing); i ("swingGrid", s.swingGrid);
     f ("feel", s.feel); f ("ghost", s.ghost); b ("hatAuto", s.hatAuto); f ("hatOpen", s.hatOpen);
+    b ("follow", s.follow);   // not a preset setting: presets keep it
     i ("seed", s.seed);
     return s;
 }
@@ -71,6 +72,7 @@ std::shared_ptr<Performance> Arrangement::render (const juce::ValueTree& arrange
     if (style == nullptr)
         return perf;
 
+    const auto map = followMap (arrangement);
     int previousEnd = -1;
     bool previousFill = false;
     for (const auto& section : sections (arrangement))
@@ -79,8 +81,12 @@ std::shared_ptr<Performance> Arrangement::render (const juce::ValueTree& arrange
         if (bars <= 0)
             continue;
         const auto s = settingsOf (section);
+        std::vector<juce::uint16> heard;
+        if (s.follow)
+            for (int bar = start; bar < start + bars; ++bar)
+                heard.push_back ((juce::uint16) (bar < (int) map.size() ? std::max (0, map[(size_t) bar]) : 0));
         for (auto e : PerformanceEngine::renderSection (*style, library.percussion(), s, bars,
-                                                        previousFill && start == previousEnd))
+                                                        previousFill && start == previousEnd, heard))
         {
             e.ppq += start * 4.0;
             perf->events.push_back (e);
@@ -91,6 +97,30 @@ std::shared_ptr<Performance> Arrangement::render (const juce::ValueTree& arrange
     }
     PerformanceEngine::finish (*perf);
     return perf;
+}
+
+std::vector<int> Arrangement::followMap (const juce::ValueTree& arrangement)
+{
+    std::vector<int> map;
+    for (const auto& token : juce::StringArray::fromTokens (arrangement[id::followMap].toString(), " ", {}))
+        map.push_back (token == "." ? -1 : (token.getHexValue32() & 0xffff));
+    return map;
+}
+
+void Arrangement::setFollowBar (juce::ValueTree arrangement, int bar, int steps)
+{
+    constexpr int maxBars = 2048;   // ponytail: a plain string, fine for songs of a few hundred bars
+    if (bar < 0 || bar >= maxBars)
+        return;
+    auto map = followMap (arrangement);
+    if (bar < (int) map.size() && map[(size_t) bar] == steps)
+        return;
+    map.resize ((size_t) std::max ((int) map.size(), bar + 1), -1);
+    map[(size_t) bar] = steps;
+    juce::StringArray tokens;
+    for (int m : map)
+        tokens.add (m < 0 ? juce::String (".") : juce::String::toHexString (m));
+    arrangement.setProperty (id::followMap, tokens.joinIntoString (" "), nullptr);
 }
 
 std::vector<juce::ValueTree> Arrangement::sections (const juce::ValueTree& arrangement)

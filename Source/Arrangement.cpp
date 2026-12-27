@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include <limits>
 
 namespace
 {
@@ -70,18 +71,13 @@ std::shared_ptr<Performance> Arrangement::render (const juce::ValueTree& arrange
     if (style == nullptr)
         return perf;
 
-    std::vector<juce::ValueTree> sections;
-    for (const auto& child : arrangement)
-        if (child.hasType (id::section) && (int) child[id::length] > 0)
-            sections.push_back (child);
-    std::stable_sort (sections.begin(), sections.end(),
-                      [] (const auto& a, const auto& b) { return (int) a[id::start] < (int) b[id::start]; });
-
     int previousEnd = -1;
     bool previousFill = false;
-    for (const auto& section : sections)
+    for (const auto& section : sections (arrangement))
     {
         const int start = section[id::start], bars = section[id::length];
+        if (bars <= 0)
+            continue;
         const auto s = settingsOf (section);
         for (auto e : PerformanceEngine::renderSection (*style, library.percussion(), s, bars,
                                                         previousFill && start == previousEnd))
@@ -95,4 +91,86 @@ std::shared_ptr<Performance> Arrangement::render (const juce::ValueTree& arrange
     }
     PerformanceEngine::finish (*perf);
     return perf;
+}
+
+std::vector<juce::ValueTree> Arrangement::sections (const juce::ValueTree& arrangement)
+{
+    std::vector<juce::ValueTree> out;
+    for (const auto& child : arrangement)
+        if (child.hasType (id::section))
+            out.push_back (child);
+    std::stable_sort (out.begin(), out.end(), [] (const auto& a, const auto& b) { return (int) a[id::start] < (int) b[id::start]; });
+    return out;
+}
+
+int Arrangement::nextSeed (const juce::ValueTree& arrangement)
+{
+    int seed = 0;
+    for (const auto& s : sections (arrangement))
+        seed = std::max (seed, (int) s[id::seed]);
+    return seed + 1;
+}
+
+juce::ValueTree Arrangement::addSection (juce::ValueTree arrangement, int bar, juce::UndoManager* um)
+{
+    juce::ValueTree before, after;
+    for (const auto& s : sections (arrangement))
+    {
+        const int start = s[id::start], end = start + (int) s[id::length];
+        if (bar >= start && bar < end)
+            return {};
+        if (end <= bar)
+            before = s;
+        else if (! after.isValid())
+            after = s;
+    }
+    const int room = after.isValid() ? (int) after[id::start] - bar : 8;
+    juce::ValueTree s = before.isValid() ? before.createCopy() : (after.isValid() ? after.createCopy() : juce::ValueTree (id::section));
+    s.setProperty (id::name, "Section", nullptr)
+     .setProperty (id::start, juce::jmax (0, bar), nullptr)
+     .setProperty (id::length, juce::jmin (8, room), nullptr)
+     .setProperty (id::seed, nextSeed (arrangement), nullptr);
+    arrangement.appendChild (s, um);
+    return s;
+}
+
+juce::ValueTree Arrangement::duplicateSection (juce::ValueTree arrangement, juce::ValueTree section, juce::UndoManager* um)
+{
+    const int end = (int) section[id::start] + (int) section[id::length], length = section[id::length];
+    for (auto& s : sections (arrangement))
+        if ((int) s[id::start] >= end)
+            s.setProperty (id::start, (int) s[id::start] + length, um);
+    auto copy = section.createCopy();
+    copy.setProperty (id::start, end, nullptr);
+    arrangement.appendChild (copy, um);
+    return copy;
+}
+
+void Arrangement::setSpan (juce::ValueTree arrangement, juce::ValueTree section, int start, int end, juce::UndoManager* um)
+{
+    const int current = section[id::start], length = section[id::length];
+    int previousEnd = 0, nextStart = std::numeric_limits<int>::max();
+    for (const auto& s : sections (arrangement))
+        if (s != section)
+        {
+            const int sStart = s[id::start];
+            if (sStart < current)
+                previousEnd = std::max (previousEnd, sStart + (int) s[id::length]);
+            else
+                nextStart = std::min (nextStart, sStart);
+        }
+    if (end - start == length)   // a move
+    {
+        start = juce::jlimit (previousEnd, std::max (previousEnd, nextStart - length), start);
+        end = start + length;
+    }
+    else                         // a resize: one edge stays
+    {
+        start = juce::jlimit (previousEnd, std::max (previousEnd, end - 1), start);
+        end = juce::jlimit (start + 1, std::max (start + 1, nextStart), end);
+    }
+    if (start != current)
+        section.setProperty (id::start, start, um);
+    if (end - start != length)
+        section.setProperty (id::length, end - start, um);
 }

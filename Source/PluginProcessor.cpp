@@ -13,11 +13,11 @@ namespace
         std::vector<juce::File> candidates;
 #if JUCE_LINUX
         candidates.push_back (juce::File::getSpecialLocation (juce::File::userHomeDirectory)
-                                  .getChildFile (".local/share/jdrummer/" + name));
-        candidates.push_back (juce::File ("/usr/share/jdrummer/" + name));
+                                  .getChildFile (".local/share/the-drummer/" + name));
+        candidates.push_back (juce::File ("/usr/share/the-drummer/" + name));
 #else
         candidates.push_back (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                                  .getChildFile ("jdrummer/" + name));
+                                  .getChildFile ("the-drummer/" + name));
 #endif
         auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
         candidates.push_back (exe.getParentDirectory().getParentDirectory().getChildFile ("Resources/" + name));
@@ -64,6 +64,7 @@ JdrummerAudioProcessor::JdrummerAudioProcessor()
         setPreviewTempo (style->tempo);
     arrangement.addListener (this);
     rebuildPerformance();
+    setPreviewLoop (0.0, performance->lengthPpq);   // the editor narrows it to the selected sections
 }
 
 JdrummerAudioProcessor::~JdrummerAudioProcessor()
@@ -75,7 +76,6 @@ JdrummerAudioProcessor::~JdrummerAudioProcessor()
 void JdrummerAudioProcessor::rebuildPerformance()
 {
     auto p = Arrangement::render (arrangement, *library);
-    setPreviewLoop (0.0, p->lengthPpq);
     setPerformance (std::move (p));
 }
 
@@ -264,6 +264,7 @@ void JdrummerAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("kit", soundFontManager.getCurrentKitName(), nullptr);
     state.setProperty ("kitPreset", soundFontManager.getCurrentPresetIndex(), nullptr);
     state.setProperty ("master", soundFontManager.getMasterGain(), nullptr);
+    state.setProperty ("uiScale", uiScale.load(), nullptr);
     juce::ValueTree mixer ("Mixer");
     for (int g = 0; g < SoundFontManager::NUM_GROUPS; ++g)
     {
@@ -295,6 +296,7 @@ void JdrummerAudioProcessor::setStateInformation (const void* data, int sizeInBy
         soundFontManager.loadKit (kit);
     soundFontManager.setPreset (state.getProperty ("kitPreset", 0));
     soundFontManager.setMasterGain (state.getProperty ("master", 0.4f));
+    uiScale = (float) state.getProperty ("uiScale", 1.0f);
     for (const auto strip : state.getChildWithName ("Mixer"))
     {
         const int g = strip.getProperty ("group", -1);
@@ -310,6 +312,7 @@ void JdrummerAudioProcessor::setStateInformation (const void* data, int sizeInBy
         arrangement.copyPropertiesAndChildrenFrom (saved, nullptr);
         undoManager.clearUndoHistory();
         rebuildPerformance();
+        setPreviewLoop (0.0, performance->lengthPpq);
     }
     if (onKitLoaded)
         onKitLoaded();

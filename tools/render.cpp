@@ -1,4 +1,4 @@
-// Offline host for jdrummer.
+// Offline host for The Drummer.
 //   jdrummer_render --check                  run the self-checks (exit 1 on failure)
 //   jdrummer_render --snapshot ui.png        save a PNG of the editor
 //   jdrummer_render --drummer <id> out.wav   one 4-bar section per preset, at the
@@ -202,11 +202,34 @@ void snapshot (const juce::File& png)
     Host h;
     std::unique_ptr<juce::AudioProcessorEditor> ed (h.proc.createEditor());
     h.run (50);
-    auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-    png.deleteFile();
-    juce::FileOutputStream out (png);
-    juce::PNGImageFormat().writeImageToStream (image, out);
-    std::printf ("wrote %s (%dx%d)\n", png.getFullPathName().toRawUTF8(), image.getWidth(), image.getHeight());
+    auto save = [&] (const juce::File& file)
+    {
+        auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        file.deleteFile();
+        juce::FileOutputStream out (file);
+        juce::PNGImageFormat().writeImageToStream (image, out);
+        std::printf ("wrote %s (%dx%d)\n", file.getFullPathName().toRawUTF8(), image.getWidth(), image.getHeight());
+    };
+    save (png);
+
+    // The Kit view too, next to it as <name>-kit.png
+    std::function<juce::Button*(juce::Component&)> find = [&] (juce::Component& c) -> juce::Button*
+    {
+        for (auto* child : c.getChildren())
+        {
+            if (auto* b = dynamic_cast<juce::Button*> (child); b != nullptr && b->getButtonText() == "Kit")
+                return b;
+            if (auto* b = find (*child))
+                return b;
+        }
+        return nullptr;
+    };
+    if (auto* kitButton = find (*ed); kitButton != nullptr && kitButton->onClick)
+    {
+        kitButton->onClick();
+        h.run (10);
+        save (png.getSiblingFile (png.getFileNameWithoutExtension() + "-kit.png"));
+    }
 }
 
 void checkKitSwap()
@@ -364,6 +387,24 @@ void checkEngine()
     expect (locked.fills == 0.9f && locked.swing == 0.7f && locked.ghost == 0.5f
                 && unlocked.fills == (float) presets[0]["fills"] && unlocked.swing == 0.0f,
             "a preset resets the settings, locked fills and swing stay");
+
+    // editing: add in a gap, duplicate pushes the rest, moves and resizes stop at the neighbours
+    {
+        auto arr = Arrangement::makeDefault (lib.find ("rock-wren"));   // verse 0-8, chorus 8-16
+        auto secs = Arrangement::sections (arr);
+        const bool inside = ! Arrangement::addSection (arr, 3, nullptr).isValid();
+        auto added = Arrangement::addSection (arr, 20, nullptr);
+        auto copy = Arrangement::duplicateSection (arr, secs[0], nullptr);   // verse copy at 8, chorus to 16-24, added to 28
+        const bool dup = (int) copy[Arrangement::id::start] == 8 && (int) secs[1][Arrangement::id::start] == 16
+                         && (int) added[Arrangement::id::start] == 28 && copy[Arrangement::id::seed] == secs[0][Arrangement::id::seed];
+        Arrangement::setSpan (arr, added, 10, 18, nullptr);      // move into the chorus: stops at its end
+        const bool move = (int) added[Arrangement::id::start] == 24;
+        Arrangement::setSpan (arr, secs[0], 0, 12, nullptr);     // grow into the copy: stops at 8
+        const bool grow = (int) secs[0][Arrangement::id::length] == 8;
+        Arrangement::setSpan (arr, secs[0], 6, 8, nullptr);      // shrink from the left
+        const bool shrink = (int) secs[0][Arrangement::id::start] == 6 && (int) secs[0][Arrangement::id::length] == 2;
+        expect (inside && dup && move && grow && shrink, "sections: add, duplicate, move and resize without overlaps");
+    }
 
     // the project state brings the part back
     section.setProperty ("x", 0.9, nullptr);

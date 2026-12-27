@@ -80,6 +80,10 @@ public:
 
     std::function<void()> onKitLoaded;   // after setStateInformation loaded a kit
 
+    // Editor size relative to its base size, kept with the project.
+    void setUiScale (float s) { uiScale = s; }
+    float getUiScale() const { return uiScale; }
+
 private:
     struct BlockEvent { int offset; juce::uint8 note, velocity; bool toMidiOut; };
 
@@ -117,6 +121,7 @@ private:
     std::array<PadEvent, 64> padEvents;
 
     std::array<std::atomic<juce::uint64>, 2> triggered {};
+    std::atomic<float> uiScale { 1.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JdrummerAudioProcessor)
 };

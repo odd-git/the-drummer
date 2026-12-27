@@ -30,4 +30,15 @@ namespace Arrangement
 
     // Every section rendered into one performance (message thread).
     std::shared_ptr<Performance> render (const juce::ValueTree& arrangement, const DrummerLibrary&);
+
+    // Editing. Sections never overlap; the gaps between them are silence.
+    std::vector<juce::ValueTree> sections (const juce::ValueTree& arrangement);   // by start
+    int nextSeed (const juce::ValueTree& arrangement);
+    // A section at `bar` (up to 8 bars, as much as fits) with the settings of
+    // the section before it; invalid if `bar` is inside a section.
+    juce::ValueTree addSection (juce::ValueTree arrangement, int bar, juce::UndoManager*);
+    // A copy right after the section; the sections after it move along.
+    juce::ValueTree duplicateSection (juce::ValueTree arrangement, juce::ValueTree section, juce::UndoManager*);
+    // Moves (same length) or resizes a section within the free space around it.
+    void setSpan (juce::ValueTree arrangement, juce::ValueTree section, int start, int end, juce::UndoManager*);
 }

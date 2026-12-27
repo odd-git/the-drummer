@@ -13,7 +13,7 @@ KitSelector::KitSelector()
     searchBox.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xFF2A2A2A));
     searchBox.setColour(juce::TextEditor::textColourId, juce::Colour(0xFFEEEEEE));
     searchBox.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xFF444444));
-    searchBox.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xFF00BFFF));
+    searchBox.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xFFE8C547));
     searchBox.addListener(this);
     addAndMakeVisible(searchBox);
 
@@ -53,7 +53,7 @@ KitSelector::~KitSelector()
 
 void KitSelector::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xFF1E1E1E));
+    g.fillAll(juce::Colour(0xFF232327));
 
     // Draw a subtle border
     g.setColour(juce::Colour(0xFF333333));

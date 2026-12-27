@@ -1,6 +1,7 @@
 // Offline host for jdrummer.
 //   jdrummer_render --check                  run the self-checks (exit 1 on failure)
 //   jdrummer_render --snapshot ui.png        save a PNG of the editor
+//   jdrummer_render --midi in.mid out.wav [kit]  play a MIDI file with the kit
 //   jdrummer_render [seconds] [bpm] [out.wav] render the current performance with
 //                                            the host transport playing from bar 1
 #include "PluginProcessor.h"
@@ -197,6 +198,43 @@ int main (int argc, char** argv)
         checkEditor();
         std::printf ("%s\n", failures == 0 ? "all checks passed" : "CHECKS FAILED");
         return failures == 0 ? 0 : 1;
+    }
+
+    if (first == "--midi" && argc > 3)   // plays a MIDI file with the kit, writes a WAV
+    {
+        juce::MidiFile file;
+        juce::FileInputStream in (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
+        if (! in.openedOk() || ! file.readFrom (in))
+            return 1;
+        const double ppqTicks = file.getTimeFormat();
+        auto perf = std::make_shared<Performance>();
+        double bpm = 120.0;
+        for (int t = 0; t < file.getNumTracks(); ++t)
+            for (const auto* e : *file.getTrack (t))
+            {
+                const auto& m = e->message;
+                if (m.isTempoMetaEvent())
+                    bpm = 60.0 / m.getTempoSecondsPerQuarterNote();
+                else if (m.isNoteOnOrOff())
+                    perf->events.push_back ({ m.getTimeStamp() / ppqTicks, (juce::uint8) m.getNoteNumber(),
+                                              (juce::uint8) (m.isNoteOn() ? m.getVelocity() : 0) });
+            }
+        perf->sort();
+        perf->lengthPpq = perf->events.empty() ? 0.0 : perf->events.back().ppq + 2.0;
+        Host h;
+        h.head.bpm = bpm;
+        if (argc > 4)
+            h.proc.getSoundFontManager().loadKit (argv[4]);
+        h.proc.setPerformance (perf);
+        h.run ((int) (perf->lengthPpq * h.samplesPerPpq() / kBlock) + 1, true);
+        juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]);
+        f.deleteFile();
+        juce::WavAudioFormat wav;
+        if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (f), kRate, 2, 24, {}, 0)))
+            w->writeFromAudioSampleBuffer (h.out, 0, h.out.getNumSamples());
+        std::printf ("%s: %.0f BPM, peak %.1f dBFS\n", argv[3], bpm,
+                     juce::Decibels::gainToDecibels (h.out.getMagnitude (0, h.out.getNumSamples()), -144.0f));
+        return 0;
     }
 
     if (first == "--snapshot" && argc > 2)

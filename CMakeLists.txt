@@ -87,7 +87,10 @@ if(NOT LINUX_INSTALL_SYSTEM)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/soundfonts
             $<TARGET_FILE_DIR:jdrummer>/soundfonts
-        COMMENT "Copying soundfonts to standalone build directory"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/Drummers
+            $<TARGET_FILE_DIR:jdrummer>/Drummers
+        COMMENT "Copying soundfonts and drummers to standalone build directory"
     )
 
 
@@ -98,7 +101,10 @@ if(NOT LINUX_INSTALL_SYSTEM)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts"
             "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/VST3/jdrummer.vst3/Contents/Resources/soundfonts"
-        COMMENT "Copying soundfonts to VST3 bundle"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/Drummers"
+            "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/VST3/jdrummer.vst3/Contents/Resources/Drummers"
+        COMMENT "Copying soundfonts and drummers to VST3 bundle"
     )
 
 endif()
@@ -111,7 +117,10 @@ if(APPLE)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/soundfonts"
             "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/AU/jdrummer.component/Contents/Resources/soundfonts"
-        COMMENT "Copying soundfonts to AU bundle"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/Drummers"
+            "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/AU/jdrummer.component/Contents/Resources/Drummers"
+        COMMENT "Copying soundfonts and drummers to AU bundle"
     )
 
 
@@ -140,7 +149,10 @@ if(NOT LINUX_INSTALL_SYSTEM)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/soundfonts
             "${SOUNDFONTS_INSTALL_DIR}"
-        COMMENT "Installing soundfonts to ${SOUNDFONTS_INSTALL_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/Drummers
+            "${SOUNDFONTS_INSTALL_DIR}/../Drummers"
+        COMMENT "Installing soundfonts and drummers next to ${SOUNDFONTS_INSTALL_DIR}"
     )
 
 
@@ -169,7 +181,7 @@ if(UNIX AND NOT APPLE)
 
     if(LINUX_INSTALL_SYSTEM)
         message(STATUS "Installing assets to ${CMAKE_INSTALL_FULL_DATADIR}/jdrummer")
-        install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/soundfonts
+        install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/soundfonts ${CMAKE_CURRENT_SOURCE_DIR}/Drummers
                 DESTINATION ${CMAKE_INSTALL_DATADIR}/jdrummer)
     endif()
 endif()

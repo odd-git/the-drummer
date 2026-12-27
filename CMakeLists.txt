@@ -223,3 +223,9 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
+
+# Offline host used for checks: build/jdrummer_render [seconds] [bpm] [out.wav] [--midi]
+juce_add_console_app(jdrummer_render PRODUCT_NAME "jdrummer_render")
+target_sources(jdrummer_render PRIVATE tools/render.cpp)
+target_link_libraries(jdrummer_render PRIVATE jdrummer juce::juce_audio_formats)
+set_target_properties(jdrummer_render PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

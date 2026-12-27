@@ -30,7 +30,7 @@ juce_add_plugin(jdrummer
     PRODUCT_NAME "jdrummer"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT FALSE
+    NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD ${COPY_PLUGIN_AFTER_BUILD}
@@ -42,19 +42,10 @@ target_sources(jdrummer
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/SoundFontManager.cpp
-        Source/GrooveManager.cpp
-        Source/GroovePatternDensity.cpp
-        Source/AudioAnalyzer.cpp
         Source/Components/KitSelector.cpp
         Source/Components/DrumPad.cpp
         Source/Components/DrumPadGrid.cpp
         Source/Components/PadControls.cpp
-        Source/Components/GrooveBrowser.cpp
-        Source/Components/GrooveComposer.cpp
-        Source/Components/GrooveInstrumentStrip.cpp
-        Source/Components/GroovesPanel.cpp
-        Source/Components/BandmatePanel.cpp
-        libs/minibpm/src/MiniBpm.cpp
 )
 
 # Include directories
@@ -62,7 +53,6 @@ target_include_directories(jdrummer
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Source
         ${CMAKE_CURRENT_SOURCE_DIR}/libs/TinySoundFont
-        ${CMAKE_CURRENT_SOURCE_DIR}/libs/minibpm/src
         ${CMAKE_CURRENT_BINARY_DIR}/juce_binarydata_jdrummer/JuceLibraryCode
 )
 
@@ -100,13 +90,6 @@ if(NOT LINUX_INSTALL_SYSTEM)
         COMMENT "Copying soundfonts to standalone build directory"
     )
 
-    # Copy Grooves to build directory for standalone
-    add_custom_command(TARGET jdrummer POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_CURRENT_SOURCE_DIR}/Grooves
-            $<TARGET_FILE_DIR:jdrummer>/Grooves
-        COMMENT "Copying Grooves to standalone build directory"
-    )
 
     # Copy soundfonts to VST3 bundle Resources folder (after build)
     add_custom_command(TARGET jdrummer_VST3 POST_BUILD
@@ -118,15 +101,6 @@ if(NOT LINUX_INSTALL_SYSTEM)
         COMMENT "Copying soundfonts to VST3 bundle"
     )
 
-    # Copy Grooves to VST3 bundle Resources folder (after build)
-    add_custom_command(TARGET jdrummer_VST3 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/VST3/jdrummer.vst3/Contents/Resources/Grooves"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/Grooves"
-            "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/VST3/jdrummer.vst3/Contents/Resources/Grooves"
-        COMMENT "Copying Grooves to VST3 bundle"
-    )
 endif()
 
 if(APPLE)
@@ -140,15 +114,6 @@ if(APPLE)
         COMMENT "Copying soundfonts to AU bundle"
     )
 
-    # Copy Grooves to AU bundle Resources folder (after build)
-    add_custom_command(TARGET jdrummer_AU POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/AU/jdrummer.component/Contents/Resources/Grooves"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/Grooves"
-            "${CMAKE_CURRENT_BINARY_DIR}/jdrummer_artefacts/$<CONFIG>/AU/jdrummer.component/Contents/Resources/Grooves"
-        COMMENT "Copying Grooves to AU bundle"
-    )
 
     add_custom_command(TARGET jdrummer_AU POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -163,13 +128,10 @@ if(NOT LINUX_INSTALL_SYSTEM)
     # Determine platform-specific install location
     if(APPLE)
         set(SOUNDFONTS_INSTALL_DIR "$ENV{HOME}/Library/Application Support/jdrummer/soundfonts")
-        set(GROOVES_INSTALL_DIR "$ENV{HOME}/Library/Application Support/jdrummer/Grooves")
     elseif(WIN32)
         set(SOUNDFONTS_INSTALL_DIR "$ENV{APPDATA}/jdrummer/soundfonts")
-        set(GROOVES_INSTALL_DIR "$ENV{APPDATA}/jdrummer/Grooves")
     else()
         set(SOUNDFONTS_INSTALL_DIR "$ENV{HOME}/.local/share/jdrummer/soundfonts")
-        set(GROOVES_INSTALL_DIR "$ENV{HOME}/.local/share/jdrummer/Grooves")
     endif()
 
     # Custom target to install soundfonts to user directory
@@ -181,20 +143,11 @@ if(NOT LINUX_INSTALL_SYSTEM)
         COMMENT "Installing soundfonts to ${SOUNDFONTS_INSTALL_DIR}"
     )
 
-    # Custom target to install grooves to user directory
-    add_custom_target(install_grooves
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${GROOVES_INSTALL_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_CURRENT_SOURCE_DIR}/Grooves
-            "${GROOVES_INSTALL_DIR}"
-        COMMENT "Installing Grooves to ${GROOVES_INSTALL_DIR}"
-    )
 
     # Combined install target
-    add_custom_target(install_assets DEPENDS install_soundfonts install_grooves)
+    add_custom_target(install_assets DEPENDS install_soundfonts)
 
     message(STATUS "Soundfonts will be installed to: ${SOUNDFONTS_INSTALL_DIR}")
-    message(STATUS "Grooves will be installed to: ${GROOVES_INSTALL_DIR}")
 endif()
 
 # Linux system-wide install targets (used by distro packaging).
@@ -218,14 +171,13 @@ if(UNIX AND NOT APPLE)
         message(STATUS "Installing assets to ${CMAKE_INSTALL_FULL_DATADIR}/jdrummer")
         install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/soundfonts
                 DESTINATION ${CMAKE_INSTALL_DATADIR}/jdrummer)
-        install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/Grooves
-                DESTINATION ${CMAKE_INSTALL_DATADIR}/jdrummer)
     endif()
 endif()
 
 
-# Offline host used for checks: build/jdrummer_render [seconds] [bpm] [out.wav] [--midi]
+# Offline host: build/jdrummer_render --check  (self-checks)  |  [seconds] [bpm] [out.wav]
 juce_add_console_app(jdrummer_render PRODUCT_NAME "jdrummer_render")
 target_sources(jdrummer_render PRIVATE tools/render.cpp)
+target_include_directories(jdrummer_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_link_libraries(jdrummer_render PRIVATE jdrummer juce::juce_audio_formats)
 set_target_properties(jdrummer_render PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

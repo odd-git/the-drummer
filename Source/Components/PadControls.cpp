@@ -1,165 +1,80 @@
-/*
-    PadControls.cpp
-    ===============
-
-    Implementation of per-pad volume, pan, and mute controls.
-*/
-
 #include "PadControls.h"
 
 PadControls::PadControls()
 {
-    // Title label showing selected pad name
-    titleLabel.setText("Kick", juce::dontSendNotification);
-    titleLabel.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
-    titleLabel.setColour(juce::Label::textColourId, accentColour);
-    titleLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(titleLabel);
+    titleLabel.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::bold)));
+    titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFE8C547));
+    addAndMakeVisible (titleLabel);
 
-    // Volume label
-    volumeLabel.setText("Volume", juce::dontSendNotification);
-    volumeLabel.setFont(juce::Font(juce::FontOptions(12.0f)));
-    volumeLabel.setColour(juce::Label::textColourId, textColour);
-    volumeLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(volumeLabel);
+    for (auto* l : { &volumeLabel, &panLabel })
+    {
+        l->setFont (juce::Font (juce::FontOptions (13.0f)));
+        l->setColour (juce::Label::textColourId, juce::Colour (0xFFCCCCCC));
+        addAndMakeVisible (l);
+    }
+    volumeLabel.setText ("Volume", juce::dontSendNotification);
+    panLabel.setText ("Pan", juce::dontSendNotification);
 
-    // Volume slider
-    volumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    volumeSlider.setRange(0.0, 1.0, 0.01);
-    volumeSlider.setValue(0.5);
-    volumeSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 50, 20);
-    volumeSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xFF00BFFF));
-    volumeSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFFFFFFF));
-    volumeSlider.onValueChange = [this]() {
-        if (onVolumeChanged)
-            onVolumeChanged(selectedNote, static_cast<float>(volumeSlider.getValue()));
-    };
-    addAndMakeVisible(volumeSlider);
+    volumeSlider.setRange (-48.0, 6.0, 0.1);
+    volumeSlider.setSkewFactorFromMidPoint (-12.0);
+    volumeSlider.setTextValueSuffix (" dB");
+    volumeSlider.setDoubleClickReturnValue (true, 0.0);
+    volumeSlider.onValueChange = [this] { if (onVolumeChanged) onVolumeChanged ((float) volumeSlider.getValue()); };
 
-    // Pan label
-    panLabel.setText("Pan", juce::dontSendNotification);
-    panLabel.setFont(juce::Font(juce::FontOptions(12.0f)));
-    panLabel.setColour(juce::Label::textColourId, textColour);
-    panLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(panLabel);
+    panSlider.setRange (-1.0, 1.0, 0.01);
+    panSlider.setDoubleClickReturnValue (true, 0.0);
+    panSlider.onValueChange = [this] { if (onPanChanged) onPanChanged ((float) panSlider.getValue()); };
 
-    // Pan slider
-    panSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    panSlider.setRange(-1.0, 1.0, 0.01);
-    panSlider.setValue(0.0);
-    panSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 50, 20);
-    panSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xFF666666));
-    panSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFCCCCCC));
-    panSlider.onValueChange = [this]() {
-        if (onPanChanged)
-            onPanChanged(selectedNote, static_cast<float>(panSlider.getValue()));
-    };
-    addAndMakeVisible(panSlider);
+    for (auto* s : { &volumeSlider, &panSlider })
+    {
+        s->setSliderStyle (juce::Slider::LinearHorizontal);
+        s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
+        s->setColour (juce::Slider::trackColourId, juce::Colour (0xFFE8C547));
+        addAndMakeVisible (s);
+    }
 
-    // Mute button
-    muteButton.setButtonText("MUTE");
-    muteButton.setClickingTogglesState(true);
-    muteButton.onClick = [this]() {
-        updateMuteButtonAppearance();
-        if (onMuteChanged)
-            onMuteChanged(selectedNote, muteButton.getToggleState());
-    };
-    updateMuteButtonAppearance();
-    addAndMakeVisible(muteButton);
+    muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFCC3333));
+    soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFE8C547));
+    soloButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    for (auto* b : { &muteButton, &soloButton })
+    {
+        b->setClickingTogglesState (true);
+        addAndMakeVisible (b);
+    }
+    muteButton.onClick = [this] { if (onMuteChanged) onMuteChanged (muteButton.getToggleState()); };
+    soloButton.onClick = [this] { if (onSoloChanged) onSoloChanged (soloButton.getToggleState()); };
 }
 
-PadControls::~PadControls()
+void PadControls::paint (juce::Graphics& g)
 {
-}
-
-void PadControls::paint(juce::Graphics& g)
-{
-    g.fillAll(backgroundColour);
-
-    // Border
-    g.setColour(juce::Colour(0xFF333344));
-    g.drawRect(getLocalBounds(), 1);
+    g.fillAll (juce::Colour (0xFF222226));
+    g.setColour (juce::Colour (0xFF3A3A40));
+    g.drawRect (getLocalBounds(), 1);
 }
 
 void PadControls::resized()
 {
-    auto bounds = getLocalBounds().reduced(10);
-
-    // Title at top
-    titleLabel.setBounds(bounds.removeFromTop(25));
-    bounds.removeFromTop(5);
-
-    // Volume row
-    auto volumeRow = bounds.removeFromTop(25);
-    volumeLabel.setBounds(volumeRow.removeFromLeft(50));
-    volumeSlider.setBounds(volumeRow);
-
-    bounds.removeFromTop(5);
-
-    // Pan row
-    auto panRow = bounds.removeFromTop(25);
-    panLabel.setBounds(panRow.removeFromLeft(50));
-    panSlider.setBounds(panRow);
-
-    bounds.removeFromTop(10);
-
-    // Mute button - large and prominent
-    auto muteRow = bounds.removeFromTop(50);
-    muteButton.setBounds(muteRow.withSizeKeepingCentre(200, 40));
+    auto b = getLocalBounds().reduced (12);
+    auto top = b.removeFromTop (26);
+    soloButton.setBounds (top.removeFromRight (32));
+    top.removeFromRight (6);
+    muteButton.setBounds (top.removeFromRight (32));
+    titleLabel.setBounds (top);
+    b.removeFromTop (8);
+    auto row = b.removeFromTop (26);
+    volumeLabel.setBounds (row.removeFromLeft (60));
+    volumeSlider.setBounds (row);
+    b.removeFromTop (6);
+    row = b.removeFromTop (26);
+    panLabel.setBounds (row.removeFromLeft (60));
+    panSlider.setBounds (row);
 }
 
-void PadControls::setSelectedPad(int midiNote, const juce::String& padName)
+void PadControls::setPiece (const juce::String& name, float volumeDb, float pan, bool muted, bool soloed)
 {
-    selectedNote = midiNote;
-    selectedPadName = padName;
-    titleLabel.setText(padName, juce::dontSendNotification);
-}
-
-void PadControls::setVolume(float volume)
-{
-    volumeSlider.setValue(volume, juce::dontSendNotification);
-}
-
-float PadControls::getVolume() const
-{
-    return static_cast<float>(volumeSlider.getValue());
-}
-
-void PadControls::setPan(float pan)
-{
-    panSlider.setValue(pan, juce::dontSendNotification);
-}
-
-float PadControls::getPan() const
-{
-    return static_cast<float>(panSlider.getValue());
-}
-
-void PadControls::setMute(bool muted)
-{
-    muteButton.setToggleState(muted, juce::dontSendNotification);
-    updateMuteButtonAppearance();
-}
-
-bool PadControls::getMute() const
-{
-    return muteButton.getToggleState();
-}
-
-void PadControls::updateMuteButtonAppearance()
-{
-    if (muteButton.getToggleState())
-    {
-        // Muted - red background
-        muteButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFCC3333));
-        muteButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
-        muteButton.setButtonText("MUTED");
-    }
-    else
-    {
-        // Not muted - dark background
-        muteButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF333344));
-        muteButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFAAAAAA));
-        muteButton.setButtonText("MUTE");
-    }
+    titleLabel.setText (name, juce::dontSendNotification);
+    volumeSlider.setValue (volumeDb, juce::dontSendNotification);
+    panSlider.setValue (pan, juce::dontSendNotification);
+    muteButton.setToggleState (muted, juce::dontSendNotification);
+    soloButton.setToggleState (soloed, juce::dontSendNotification);
 }

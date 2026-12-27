@@ -154,13 +154,6 @@ void SoundFontManager::noteOn (int note, float velocity)
         tsf_channel_note_on (f, kDrumChannel, note, velocity);
 }
 
-void SoundFontManager::noteOff (int note)
-{
-    const juce::ScopedLock sl (lock);
-    if (auto* f = instances[(size_t) groupForNote (note)])
-        tsf_channel_note_off (f, kDrumChannel, note);
-}
-
 void SoundFontManager::allNotesOff()
 {
     const juce::ScopedLock sl (lock);

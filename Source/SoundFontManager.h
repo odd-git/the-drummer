@@ -19,7 +19,7 @@ struct PresetInfo
 // of the pieces and each multi-out bus carries exactly one piece.
 //
 // Threads: loadKit/setPreset/prepare run on the message thread and hold
-// the lock only to swap state. noteOn/noteOff/render run on the audio thread.
+// the lock only to swap state. noteOn/render run on the audio thread.
 // Mixer setters are atomics and can be called from anywhere.
 class SoundFontManager
 {
@@ -45,7 +45,6 @@ public:
 
     // Audio thread
     void noteOn (int note, float velocity);
-    void noteOff (int note);
     void allNotesOff();
     // Adds [start, start+num) of every piece into the main bus (channels 0/1)
     // and copies each piece into its own bus when busChannels[g] >= 0.

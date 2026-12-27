@@ -42,6 +42,9 @@ target_sources(jdrummer
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/SoundFontManager.cpp
+        Source/DrummerStyle.cpp
+        Source/PerformanceEngine.cpp
+        Source/Arrangement.cpp
         Source/Components/KitSelector.cpp
         Source/Components/DrumPad.cpp
         Source/Components/DrumPadGrid.cpp

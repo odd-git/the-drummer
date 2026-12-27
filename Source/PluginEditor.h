@@ -5,7 +5,7 @@
 #include "Components/DrumPadGrid.h"
 #include "Components/PadControls.h"
 
-// Phase 1: kit view only (pads + per-piece mixer) and a preview transport.
+// Kit view (pads + per-piece mixer), a preview transport and a drummer menu.
 // The Drummer view (sections + editor) arrives in phase 4.
 class JdrummerAudioProcessorEditor : public juce::AudioProcessorEditor,
                                       private juce::Timer
@@ -20,6 +20,7 @@ public:
 private:
     void timerCallback() override;
     void populateKits();
+    void populateDrummers();
     void populatePresets();
     void showSelectedPiece();
 
@@ -29,7 +30,7 @@ private:
     juce::Label titleLabel, positionLabel;
     juce::TextButton playButton { "Play" };
     juce::Slider tempoSlider;
-    juce::ComboBox kitBox, presetBox;
+    juce::ComboBox drummerBox, kitBox, presetBox;
     DrumPadGrid pads;
     PadControls padControls;
 

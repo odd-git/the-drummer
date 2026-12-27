@@ -2,15 +2,17 @@
 
 #include "JuceHeader.h"
 #include "SoundFontManager.h"
-#include "Performance.h"
+#include "Arrangement.h"
 #include <array>
 #include <atomic>
 
-class JdrummerAudioProcessor : public juce::AudioProcessor
+class JdrummerAudioProcessor : public juce::AudioProcessor,
+                               private juce::ValueTree::Listener,
+                               private juce::AsyncUpdater
 {
 public:
     JdrummerAudioProcessor();
-    ~JdrummerAudioProcessor() override = default;
+    ~JdrummerAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -37,8 +39,17 @@ public:
 
     SoundFontManager& getSoundFontManager() { return soundFontManager; }
 
+    // The drummer's part (message thread). Edits re-render it asynchronously;
+    // rebuildPerformance() does it now.
+    const DrummerLibrary& getLibrary() const { return *library; }
+    juce::ValueTree getArrangement() { return arrangement; }
+    juce::UndoManager& getUndoManager() { return undoManager; }
+    void setDrummer (const juce::String& id);   // also loads the drummer's kit
+    void rebuildPerformance();
+
     // Message thread: replaces what the drummer plays.
-    void setPerformance (std::shared_ptr<const Performance> p) { exchange.publish (std::move (p)); }
+    void setPerformance (std::shared_ptr<const Performance> p) { performance = p; exchange.publish (std::move (p)); }
+    std::shared_ptr<const Performance> getPerformance() const { return performance; }
 
     // Preview transport, used when the host is stopped (and in the standalone).
     void setPreviewPlaying (bool shouldPlay) { previewPlaying = shouldPlay; }
@@ -73,9 +84,17 @@ private:
     struct BlockEvent { int offset; juce::uint8 note, velocity; bool toMidiOut; };
 
     void collectGenerated (double fromPpq, double toPpq, double samplesPerPpq, int sampleBase);
+    void handleAsyncUpdate() override { rebuildPerformance(); }
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { triggerAsyncUpdate(); }
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { triggerAsyncUpdate(); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { triggerAsyncUpdate(); }
     void addBlockEvent (BlockEvent e);
 
     SoundFontManager soundFontManager;
+    juce::SharedResourcePointer<DrummerLibrary> library;
+    juce::UndoManager undoManager;
+    juce::ValueTree arrangement;
+    std::shared_ptr<const Performance> performance;   // message thread's copy of the live one
     PerformanceExchange exchange;
     std::shared_ptr<const Performance> audioPerformance;
 

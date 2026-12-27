@@ -58,39 +58,3 @@ private:
     std::shared_ptr<const Performance> live;
     std::vector<std::shared_ptr<const Performance>> pool;
 };
-
-// ponytail: temporary 8-bar rock groove with a fill, repeated, so the
-// transport can be heard before the performance engine exists (phase 3).
-inline std::shared_ptr<const Performance> makeTestGroove (int bars = 32)
-{
-    auto p = std::make_shared<Performance>();
-    auto hit = [&] (double ppq, int note, int vel)
-    {
-        p->events.push_back ({ ppq, (juce::uint8) note, (juce::uint8) vel });
-        p->events.push_back ({ ppq + 0.1, (juce::uint8) note, 0 });
-    };
-
-    for (int bar = 0; bar < bars; ++bar)
-    {
-        const double b = bar * 4.0;
-        const bool fillBar = bar % 8 == 7;
-        if (bar % 8 == 0)
-            hit (b, 49, 110);
-        for (int e = 0; e < 8; ++e)
-            if (! fillBar || e < 4)
-                hit (b + e * 0.5, 42, e % 2 ? 70 : 95);
-        hit (b, 36, 115);
-        hit (b + 1, 38, 112);
-        hit (b + 2, 36, 110);
-        if (bar % 2)
-            hit (b + 2.5, 36, 95);
-        if (! fillBar)
-            hit (b + 3, 38, 115);
-        else
-            for (int s = 0; s < 8; ++s)   // 16ths over beats 3-4: snare, then toms down
-                hit (b + 2 + s * 0.25, s < 2 ? 38 : (s < 4 ? 48 : (s < 6 ? 45 : 43)), 85 + s * 4);
-    }
-    p->lengthPpq = bars * 4.0;
-    p->sort();
-    return p;
-}

@@ -5,7 +5,7 @@ namespace
 {
     constexpr int kMidiOutChannel = 10;
 
-    // Finds a data folder ("soundfonts", later "Drummers") that holds files
+    // Finds a data folder ("soundfonts", "Drummers") that holds files
     // matching `pattern`: user data dir, system dir, inside the VST3 bundle,
     // next to the executable, the working dir, then up to 5 parent folders.
     juce::File findDataDir (const juce::String& name, const juce::String& pattern)
@@ -47,12 +47,47 @@ JdrummerAudioProcessor::JdrummerAudioProcessor()
       }())
 {
     soundFontManager.setSoundFontsPath (findDataDir ("soundfonts", "*.sf2"));
-    const auto kits = soundFontManager.getAvailableKits();
-    if (! kits.isEmpty())
-        soundFontManager.loadKit (kits.contains ("Standard") ? juce::String ("Standard") : kits[0]);
+    if (library->drummers().empty())
+        library->load (findDataDir ("Drummers", "*.json"));
 
-    setPerformance (makeTestGroove());
-    setPreviewLoop (0.0, 32.0);
+    // A new instance starts with a plain rock drummer on its own kit.
+    const auto* style = library->find ("rock-wren");
+    if (style == nullptr && ! library->drummers().empty())
+        style = &library->drummers().front();
+    arrangement = Arrangement::makeDefault (style);
+    const auto kits = soundFontManager.getAvailableKits();
+    if (style != nullptr && kits.contains (style->kit))
+        soundFontManager.loadKit (style->kit);
+    else if (! kits.isEmpty())
+        soundFontManager.loadKit (kits.contains ("Standard") ? juce::String ("Standard") : kits[0]);
+    if (style != nullptr)
+        setPreviewTempo (style->tempo);
+    arrangement.addListener (this);
+    rebuildPerformance();
+}
+
+JdrummerAudioProcessor::~JdrummerAudioProcessor()
+{
+    arrangement.removeListener (this);
+    cancelPendingUpdate();
+}
+
+void JdrummerAudioProcessor::rebuildPerformance()
+{
+    auto p = Arrangement::render (arrangement, *library);
+    setPreviewLoop (0.0, p->lengthPpq);
+    setPerformance (std::move (p));
+}
+
+void JdrummerAudioProcessor::setDrummer (const juce::String& id)
+{
+    const auto* style = library->find (id);
+    if (style == nullptr)
+        return;
+    arrangement.setProperty (Arrangement::id::drummer, id, &undoManager);
+    if (soundFontManager.getAvailableKits().contains (style->kit))
+        soundFontManager.loadKit (style->kit);
+    setPreviewTempo (style->tempo);
 }
 
 void JdrummerAudioProcessor::prepareToPlay (double newSampleRate, int samplesPerBlock)
@@ -203,13 +238,11 @@ void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         soundFontManager.render (buffer, rendered, at - rendered, busChannels);
         rendered = std::max (rendered, at);
 
-        if (e.velocity > 0)
+        if (e.velocity > 0)   // drums are one-shots: the kit ignores note-offs
         {
             soundFontManager.noteOn (e.note, e.velocity / 127.0f);
             triggered[(size_t) (e.note >> 6)].fetch_or (juce::uint64 (1) << (e.note & 63));
         }
-        else
-            soundFontManager.noteOff (e.note);
 
         if (e.toMidiOut)
             midiOut.addEvent (e.velocity > 0 ? juce::MidiMessage::noteOn (kMidiOutChannel, e.note, e.velocity)
@@ -243,6 +276,7 @@ void JdrummerAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         mixer.appendChild (strip, nullptr);
     }
     state.appendChild (mixer, nullptr);
+    state.appendChild (arrangement.createCopy(), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -270,6 +304,12 @@ void JdrummerAudioProcessor::setStateInformation (const void* data, int sizeInBy
         soundFontManager.setGroupPan (g, strip.getProperty ("pan", 0.0f));
         soundFontManager.setGroupMute (g, strip.getProperty ("mute", false));
         soundFontManager.setGroupSolo (g, strip.getProperty ("solo", false));
+    }
+    if (const auto saved = state.getChildWithName (Arrangement::id::arrangement); saved.isValid())
+    {
+        arrangement.copyPropertiesAndChildrenFrom (saved, nullptr);
+        undoManager.clearUndoHistory();
+        rebuildPerformance();
     }
     if (onKitLoaded)
         onKitLoaded();

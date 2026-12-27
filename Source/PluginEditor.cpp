@@ -26,6 +26,20 @@ JdrummerAudioProcessorEditor::JdrummerAudioProcessorEditor (JdrummerAudioProcess
     positionLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCCCCCC));
     addAndMakeVisible (positionLabel);
 
+    drummerBox.setTextWhenNothingSelected ("Drummer");
+    drummerBox.onChange = [this]
+    {
+        const auto& drummers = processor.getLibrary().drummers();
+        const int i = drummerBox.getSelectedId() - 1;
+        if (i < 0 || i >= (int) drummers.size())
+            return;
+        processor.setDrummer (drummers[(size_t) i].id);
+        populateKits();
+        tempoSlider.setValue (processor.getPreviewTempo(), juce::dontSendNotification);
+    };
+    addAndMakeVisible (drummerBox);
+    populateDrummers();
+
     kitBox.onChange = [this]
     {
         if (kitBox.getText().isNotEmpty() && kitBox.getText() != kit.getCurrentKitName())
@@ -60,6 +74,7 @@ JdrummerAudioProcessorEditor::JdrummerAudioProcessorEditor (JdrummerAudioProcess
             if (safe != nullptr)
             {
                 safe->populateKits();
+                safe->populateDrummers();
                 safe->showSelectedPiece();
             }
         });
@@ -82,6 +97,22 @@ void JdrummerAudioProcessorEditor::populateKits()
         kitBox.addItem (kits[i], i + 1);
     kitBox.setSelectedItemIndex (std::max (0, kits.indexOf (kit.getCurrentKitName())), juce::dontSendNotification);
     populatePresets();
+}
+
+void JdrummerAudioProcessorEditor::populateDrummers()
+{
+    drummerBox.clear (juce::dontSendNotification);
+    const auto& drummers = processor.getLibrary().drummers();
+    const juce::String current = processor.getArrangement()[Arrangement::id::drummer];
+    juce::String genre;
+    for (int i = 0; i < (int) drummers.size(); ++i)
+    {
+        if (drummers[(size_t) i].genre != genre)
+            drummerBox.addSectionHeading (genre = drummers[(size_t) i].genre);
+        drummerBox.addItem (drummers[(size_t) i].name, i + 1);
+        if (drummers[(size_t) i].id == current)
+            drummerBox.setSelectedId (i + 1, juce::dontSendNotification);
+    }
 }
 
 void JdrummerAudioProcessorEditor::populatePresets()
@@ -127,7 +158,7 @@ void JdrummerAudioProcessorEditor::resized()
 {
     auto b = getLocalBounds();
     auto header = b.removeFromTop (56).reduced (14, 12);
-    titleLabel.setBounds (header.removeFromLeft (140));
+    titleLabel.setBounds (header.removeFromLeft (115));
     playButton.setBounds (header.removeFromLeft (70));
     header.removeFromLeft (10);
     tempoSlider.setBounds (header.removeFromLeft (130));
@@ -135,10 +166,12 @@ void JdrummerAudioProcessorEditor::resized()
     positionLabel.setBounds (header.removeFromLeft (70));
     if (presetBox.isVisible())
     {
-        presetBox.setBounds (header.removeFromRight (180));
+        presetBox.setBounds (header.removeFromRight (150));
         header.removeFromRight (8);
     }
-    kitBox.setBounds (header.removeFromRight (200));
+    kitBox.setBounds (header.removeFromRight (170));
+    header.removeFromRight (8);
+    drummerBox.setBounds (header.removeFromRight (150));
 
     padControls.setBounds (b.removeFromBottom (130).reduced (14, 8));
     pads.setBounds (b.reduced (4));

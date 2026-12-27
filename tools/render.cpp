@@ -1,8 +1,9 @@
 // Offline host for jdrummer.
 //   jdrummer_render --check                  run the self-checks (exit 1 on failure)
 //   jdrummer_render --snapshot ui.png        save a PNG of the editor
-//   jdrummer_render --midi in.mid out.wav [kit]  play a MIDI file with the kit
-//   jdrummer_render [seconds] [bpm] [out.wav] render the current performance with
+//   jdrummer_render --drummer <id> out.wav   one 4-bar section per preset, at the
+//                                            drummer's tempo, with its kit
+//   jdrummer_render [seconds] [bpm] [out.wav] render the default arrangement with
 //                                            the host transport playing from bar 1
 #include "PluginProcessor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -75,6 +76,38 @@ struct Host
     }
 };
 
+// A fixed 8-bar rock groove with a fill, for the transport checks.
+std::shared_ptr<const Performance> makeTestGroove (int bars = 32)
+{
+    auto p = std::make_shared<Performance>();
+    auto hit = [&] (double ppq, int note, int vel)
+    {
+        p->events.push_back ({ ppq, (juce::uint8) note, (juce::uint8) vel });
+        p->events.push_back ({ ppq + 0.1, (juce::uint8) note, 0 });
+    };
+    for (int bar = 0; bar < bars; ++bar)
+    {
+        const double b = bar * 4.0;
+        const bool fillBar = bar % 8 == 7;
+        if (bar % 8 == 0)
+            hit (b, 49, 110);
+        for (int e = 0; e < 8; ++e)
+            if (! fillBar || e < 4)
+                hit (b + e * 0.5, 42, e % 2 ? 70 : 95);
+        hit (b, 36, 115);
+        hit (b + 1, 38, 112);
+        hit (b + 2, 36, 110);
+        if (! fillBar)
+            hit (b + 3, 38, 115);
+        else
+            for (int s = 0; s < 8; ++s)
+                hit (b + 2 + s * 0.25, s < 2 ? 38 : (s < 4 ? 48 : (s < 6 ? 45 : 43)), 85 + s * 4);
+    }
+    p->lengthPpq = bars * 4.0;
+    p->sort();
+    return p;
+}
+
 int failures = 0;
 void expect (bool ok, const juce::String& what)
 {
@@ -85,7 +118,7 @@ void expect (bool ok, const juce::String& what)
 void checkSampleAccuracy()
 {
     Host h;
-    const auto groove = makeTestGroove();
+    const auto groove = h.proc.getPerformance();   // the default arrangement
     h.run (750);   // 8 s at 120 BPM = 4 bars
     const double spp = h.samplesPerPpq();
     double worst = 0;
@@ -103,7 +136,7 @@ void checkSampleAccuracy()
         worst = std::max (worst, best);
         ++matched;
     }
-    expect (matched > 30, "groove plays through MIDI out (" + juce::String (matched) + " note-ons)");
+    expect (matched > 30, "arrangement plays through MIDI out (" + juce::String (matched) + " note-ons)");
     expect (worst <= 0.5, "every note-on within half a sample of its position (worst " + juce::String (worst, 2) + ")");
 }
 
@@ -115,15 +148,21 @@ void checkSeek()
     h.midiOut.clear();
     h.head.ppq = 0.0;   // host jumps back to bar 1
     h.run (1);
-    // The first block from bar 1 holds only what sits in [0, blockPpq): kick, hat, crash.
-    expect (h.noteOns() <= 3, "seek back plays only the events of the new position (" + juce::String (h.noteOns()) + ")");
+    const double spp = h.samplesPerPpq(), half = 0.5 / spp;
+    int expected = 0;
+    for (const auto& e : h.proc.getPerformance()->events)
+        expected += e.velocity > 0 && e.ppq >= -half && e.ppq < kBlock / spp - half;
+    expect (h.noteOns() == expected, "seek back plays only the events of the new position ("
+                                         + juce::String (h.noteOns()) + " of " + juce::String (expected) + ")");
     expect (before > 0, "events before the seek");
 }
 
 void checkPan()
 {
     Host h;
+    h.proc.setPerformance (makeTestGroove());
     auto& kit = h.proc.getSoundFontManager();
+    kit.loadKit ("Standard");   // mono kick: a stereo sample keeps its own pan on top of the channel's
     kit.setGroupSolo (SoundFontManager::groupForNote (36), true);
     kit.setGroupPan (SoundFontManager::groupForNote (36), 1.0f);
     h.run (100, true);
@@ -136,6 +175,7 @@ void checkPreviewLoop()
 {
     Host h;
     h.head.playing = false;
+    h.proc.setPerformance (makeTestGroove());
     h.proc.setPreviewTempo (120.0);
     h.proc.setPreviewLoop (0.0, 4.0);   // one bar
     h.proc.setPreviewPlaying (true);
@@ -181,6 +221,205 @@ void checkKitSwap()
     }
     expect (h.out.getMagnitude (0, h.out.getNumSamples()) > 0.0f, "kit swaps while playing keep sounding");
 }
+// ---- engine ----------------------------------------------------------------
+
+using Notes = std::vector<DrumEvent>;
+
+Notes renderNotes (const DrummerStyle& st, const PercussionStyle& pc, const SectionSettings& s, int bars, bool afterFill = false)
+{
+    auto n = PerformanceEngine::renderSection (st, pc, s, bars, afterFill);
+    std::stable_sort (n.begin(), n.end(), [] (const DrumEvent& a, const DrumEvent& b) { return a.ppq < b.ppq; });
+    return n;
+}
+
+template <typename Pred> int countIf (const Notes& n, Pred p) { return (int) std::count_if (n.begin(), n.end(), p); }
+bool same (const Notes& a, const Notes& b)
+{
+    return a.size() == b.size() && std::equal (a.begin(), a.end(), b.begin(), [] (const DrumEvent& x, const DrumEvent& y)
+                                               { return x.ppq == y.ppq && x.note == y.note && x.velocity == y.velocity; });
+}
+bool isKs (int n) { return n == 36 || n == 37 || n == 38; }
+bool isTime (int n) { return n == 42 || n == 44 || n == 46 || n == 51 || n == 53; }
+bool isTom (int n) { return n == 43 || n == 45 || n == 48; }
+
+void checkEngine()
+{
+    Host h;   // loads the library
+    const auto& lib = h.proc.getLibrary();
+    const auto& pc = lib.percussion();
+    expect (lib.drummers().size() >= 18, "library loads the drummers (" + juce::String ((int) lib.drummers().size()) + ")");
+
+    int sameSeed = 0, otherSeed = 0, monotonic = 0, noFill = 0, lastBarFill = 0, noGhost = 0, ghosts = 0,
+        ksOff = 0, timeOff = 0, tomsTime = 0, halfDouble = 0, n = 0;
+    juce::StringArray bad;
+    for (const auto& st : lib.drummers())
+    {
+        ++n;
+        SectionSettings s;
+        sameSeed += same (renderNotes (st, pc, s, 8), renderNotes (st, pc, s, 8));
+        auto s2 = s; s2.seed = 2;
+        otherSeed += ! same (renderNotes (st, pc, s, 8), renderNotes (st, pc, s2, 8));
+
+        // more complex = at least as many notes, for every variation of both rows
+        bool mono = true;
+        for (int var = 0; var < 5; ++var)
+            for (int piece = 0; piece < 2; ++piece)
+            {
+                SectionSettings m; m.fills = 0; m.ksVar = var; m.timeVar = var; m.timePiece = piece;
+                size_t prev = 0;
+                for (float x : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+                {
+                    m.x = x;
+                    const auto c = renderNotes (st, pc, m, 8).size();
+                    if (c < prev) { mono = false; bad.add (st.id + " var " + juce::String (var) + " piece " + juce::String (piece) + " x " + juce::String (x)); }
+                    prev = c;
+                }
+            }
+        monotonic += mono;
+
+        // fills: none at 0; at 0.2 only the last beat of the section changes
+        SectionSettings f0; f0.fills = 0;
+        SectionSettings f1; f1.fills = 0.2f;
+        const auto a = renderNotes (st, pc, f0, 8), b = renderNotes (st, pc, f1, 8);
+        noFill += countIf (a, [] (const DrumEvent& e) { return isTom (e.note); }) == 0;
+        Notes aHead, bHead, aTail, bTail;
+        for (auto& e : a) (e.ppq < 30.8 ? aHead : aTail).push_back (e);
+        for (auto& e : b) (e.ppq < 30.8 ? bHead : bTail).push_back (e);
+        lastBarFill += same (aHead, bHead) && ! same (aTail, bTail);
+
+        // ghost notes: none at 0, some at 1
+        for (float x : { 0.0f, 1.0f })
+        {
+            SectionSettings g; g.ghost = 0; g.x = x; g.fills = 0.9f;
+            noGhost += countIf (renderNotes (st, pc, g, 8), [] (const DrumEvent& e)
+                                { return e.note == 38 && e.velocity < PerformanceEngine::ghostVelocity; }) == 0;
+        }
+        SectionSettings g1; g1.ghost = 1; g1.x = 1;
+        ghosts += countIf (renderNotes (st, pc, g1, 8), [] (const DrumEvent& e)
+                           { return e.note == 38 && e.velocity < PerformanceEngine::ghostVelocity; }) > 0;
+
+        // a piece turned off plays nothing, fills and landings included
+        SectionSettings off; off.fills = 0.9f; off.y = 0.8f; off.kickSnare = false;
+        ksOff += countIf (renderNotes (st, pc, off, 8, true), [] (const DrumEvent& e) { return isKs (e.note); }) == 0;
+        off.kickSnare = true; off.timeOn = false;
+        timeOff += countIf (renderNotes (st, pc, off, 8, true), [] (const DrumEvent& e) { return isTime (e.note) || e.note == 49; }) == 0;
+        SectionSettings toms; toms.timePiece = 2; toms.fills = 0;
+        const auto t = renderNotes (st, pc, toms, 8);
+        tomsTime += countIf (t, [] (const DrumEvent& e) { return isTime (e.note); }) == 0
+                    && countIf (t, [] (const DrumEvent& e) { return isTom (e.note); }) > 0;
+
+        // half and double time halve and double the kick & snare hits
+        SectionSettings k; k.x = 1; k.ghost = 0; k.fills = 0; k.timeOn = false;
+        const auto normal = renderNotes (st, pc, k, 1).size();
+        k.ksTime = -1; const auto halfTime = renderNotes (st, pc, k, 2).size();
+        k.ksTime = 1;  const auto doubleTime = renderNotes (st, pc, k, 1).size();
+        halfDouble += normal > 0 && halfTime == normal && doubleTime == 2 * normal;
+    }
+    auto all = [n] (int c) { return " (" + juce::String (c) + "/" + juce::String (n) + ")"; };
+    expect (sameSeed == n, "same seed, same notes" + all (sameSeed));
+    expect (otherSeed == n, "another seed changes the part" + all (otherSeed));
+    expect (monotonic == n, "more complex never plays fewer notes" + all (monotonic) + " " + bad.joinIntoString (", ").substring (0, 200));
+    expect (noFill == n, "fills at 0: no fill" + all (noFill));
+    expect (lastBarFill == n, "low fills: a fill in the last beat only" + all (lastBarFill));
+    expect (noGhost == 2 * n, "ghost at 0: no ghost notes" + all (noGhost / 2));
+    expect (ghosts >= n / 2, "ghost at 1: ghost notes" + all (ghosts));
+    expect (ksOff == n, "kick & snare off: none, even in fills" + all (ksOff));
+    expect (timeOff == n, "hi-hat/ride off: none, even in fills" + all (timeOff));
+    expect (tomsTime == n, "toms keep time instead of the hi-hat" + all (tomsTime));
+    expect (halfDouble == n, "half and double time halve and double kick & snare" + all (halfDouble));
+
+    // swing moves only the odd 8ths (or 16ths): a quantized drummer shows it exactly
+    const auto* kai = lib.find ("elec-kai");
+    bool swingOk = kai != nullptr;
+    int moved = 0;
+    for (int grid : { 8, 16 })
+    {
+        if (kai == nullptr)
+            break;
+        SectionSettings sw; sw.swingGrid = grid; sw.x = 1;
+        const auto straight = renderNotes (*kai, pc, sw, 8);
+        sw.swing = 1;
+        const auto swung = renderNotes (*kai, pc, sw, 8);
+        const double unit = grid == 16 ? 0.25 : 0.5;
+        swingOk = swingOk && straight.size() == swung.size();
+        for (size_t i = 0; swingOk && i < straight.size(); ++i)
+        {
+            const double k = straight[i].ppq / unit;
+            const bool odd = std::abs (k - std::round (k)) < 1e-6 && ((long) std::round (k) & 1);
+            const double expectedPpq = straight[i].ppq + (odd ? unit / 3.0 : 0.0);
+            swingOk = std::abs (swung[i].ppq - expectedPpq) < 1e-9 && swung[i].note == straight[i].note;
+            moved += odd;
+        }
+    }
+    expect (swingOk && moved > 0, "swing delays only the odd 8ths and 16ths (" + juce::String (moved) + " moved)");
+
+    // presets: locked fills and swing survive a preset change
+    auto section = h.proc.getArrangement().getChild (0);
+    section.setProperty ("fills", 0.9, nullptr).setProperty ("swing", 0.7, nullptr).setProperty ("ghost", 0.1, nullptr);
+    const auto& presets = lib.find (h.proc.getArrangement()[Arrangement::id::drummer])->presets;
+    Arrangement::applyPreset (section, presets[0], true, true, nullptr);
+    const auto locked = Arrangement::settingsOf (section);
+    Arrangement::applyPreset (section, presets[0], false, false, nullptr);
+    const auto unlocked = Arrangement::settingsOf (section);
+    expect (locked.fills == 0.9f && locked.swing == 0.7f && locked.ghost == 0.5f
+                && unlocked.fills == (float) presets[0]["fills"] && unlocked.swing == 0.0f,
+            "a preset resets the settings, locked fills and swing stay");
+
+    // the project state brings the part back
+    section.setProperty ("x", 0.9, nullptr);
+    h.proc.setDrummer ("latin-paz");
+    h.proc.rebuildPerformance();
+    juce::MemoryBlock state;
+    h.proc.getStateInformation (state);
+    JdrummerAudioProcessor restored;
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    const auto& pa = h.proc.getPerformance()->events;
+    const auto& pb = restored.getPerformance()->events;
+    expect (pa.size() > 100 && same (Notes (pa.begin(), pa.end()), Notes (pb.begin(), pb.end()))
+                && restored.getSoundFontManager().getCurrentKitName() == h.proc.getSoundFontManager().getCurrentKitName(),
+            "saved state restores drummer, sections and kit (" + juce::String ((int) pa.size()) + " events)");
+}
+
+// One 4-bar section per preset, at the drummer's tempo and with its kit.
+int renderDrummer (const juce::String& drummerId, const juce::File& wavFile)
+{
+    Host h;
+    const auto* st = h.proc.getLibrary().find (drummerId);
+    if (st == nullptr)
+    {
+        std::printf ("no drummer %s\n", drummerId.toRawUTF8());
+        return 1;
+    }
+    h.proc.setDrummer (drummerId);
+    auto arrangement = h.proc.getArrangement();
+    arrangement.removeAllChildren (nullptr);
+    for (int k = 0; k < st->presets.size(); ++k)
+    {
+        juce::ValueTree s (Arrangement::id::section);
+        s.setProperty (Arrangement::id::name, st->presets[k]["name"], nullptr)
+         .setProperty (Arrangement::id::start, k * 4, nullptr)
+         .setProperty (Arrangement::id::length, 4, nullptr)
+         .setProperty (Arrangement::id::seed, k + 1, nullptr);
+        Arrangement::applyPreset (s, st->presets[k], false, false, nullptr);
+        arrangement.appendChild (s, nullptr);
+        std::printf ("  bar %2d  %s\n", k * 4 + 1, st->presets[k]["name"].toString().toRawUTF8());
+    }
+    h.proc.rebuildPerformance();
+    if (std::getenv ("JD_DEBUG"))
+        for (const auto& e : h.proc.getPerformance()->events)
+            if (e.velocity > 0 && std::fmod (e.ppq, 16.0) < 4.0)
+                std::printf ("    %6.3f  %2d  %3d\n", e.ppq, e.note, e.velocity);
+    h.head.bpm = st->tempo;
+    h.run ((int) ((h.proc.getPerformance()->lengthPpq + 4.0) * h.samplesPerPpq() / kBlock), true);
+    wavFile.deleteFile();
+    juce::WavAudioFormat wav;
+    if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (wavFile), kRate, 2, 24, {}, 0)))
+        w->writeFromAudioSampleBuffer (h.out, 0, h.out.getNumSamples());
+    std::printf ("%s: %s, %d BPM, kit %s, peak %.1f dBFS\n", wavFile.getFileName().toRawUTF8(), st->name.toRawUTF8(), st->tempo,
+                 h.proc.getSoundFontManager().getCurrentKitName().toRawUTF8(),
+                 juce::Decibels::gainToDecibels (h.out.getMagnitude (0, h.out.getNumSamples()), -144.0f));
+    return 0;
+}
 }
 
 int main (int argc, char** argv)
@@ -196,46 +435,13 @@ int main (int argc, char** argv)
         checkPreviewLoop();
         checkKitSwap();
         checkEditor();
+        checkEngine();
         std::printf ("%s\n", failures == 0 ? "all checks passed" : "CHECKS FAILED");
         return failures == 0 ? 0 : 1;
     }
 
-    if (first == "--midi" && argc > 3)   // plays a MIDI file with the kit, writes a WAV
-    {
-        juce::MidiFile file;
-        juce::FileInputStream in (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
-        if (! in.openedOk() || ! file.readFrom (in))
-            return 1;
-        const double ppqTicks = file.getTimeFormat();
-        auto perf = std::make_shared<Performance>();
-        double bpm = 120.0;
-        for (int t = 0; t < file.getNumTracks(); ++t)
-            for (const auto* e : *file.getTrack (t))
-            {
-                const auto& m = e->message;
-                if (m.isTempoMetaEvent())
-                    bpm = 60.0 / m.getTempoSecondsPerQuarterNote();
-                else if (m.isNoteOnOrOff())
-                    perf->events.push_back ({ m.getTimeStamp() / ppqTicks, (juce::uint8) m.getNoteNumber(),
-                                              (juce::uint8) (m.isNoteOn() ? m.getVelocity() : 0) });
-            }
-        perf->sort();
-        perf->lengthPpq = perf->events.empty() ? 0.0 : perf->events.back().ppq + 2.0;
-        Host h;
-        h.head.bpm = bpm;
-        if (argc > 4)
-            h.proc.getSoundFontManager().loadKit (argv[4]);
-        h.proc.setPerformance (perf);
-        h.run ((int) (perf->lengthPpq * h.samplesPerPpq() / kBlock) + 1, true);
-        juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]);
-        f.deleteFile();
-        juce::WavAudioFormat wav;
-        if (auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (new juce::FileOutputStream (f), kRate, 2, 24, {}, 0)))
-            w->writeFromAudioSampleBuffer (h.out, 0, h.out.getNumSamples());
-        std::printf ("%s: %.0f BPM, peak %.1f dBFS\n", argv[3], bpm,
-                     juce::Decibels::gainToDecibels (h.out.getMagnitude (0, h.out.getNumSamples()), -144.0f));
-        return 0;
-    }
+    if (first == "--drummer" && argc > 3)
+        return renderDrummer (argv[2], juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]));
 
     if (first == "--snapshot" && argc > 2)
     {

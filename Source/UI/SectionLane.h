@@ -7,7 +7,10 @@
 // picture of what they play and where their fills fall, the playhead.
 // Click selects (shift adds), edges resize by whole bars, the body moves,
 // a double click in a gap adds a section, right click opens a menu.
+// Dragging a section out of the window drops the selected sections into the
+// DAW as a MIDI clip.
 class SectionLane : public juce::Component,
+                    public juce::SettableTooltipClient,
                     private juce::ValueTree::Listener
 {
 public:
@@ -42,6 +45,7 @@ private:
     void select (const juce::ValueTree&, bool add);
     void pruneSelection();
     void showMenu (const juce::ValueTree& section, int bar);
+    void dragOut();
     void startRename (const juce::ValueTree&);
     void paintSection (juce::Graphics&, const juce::ValueTree&);
 

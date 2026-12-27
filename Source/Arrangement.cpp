@@ -99,6 +99,48 @@ std::shared_ptr<Performance> Arrangement::render (const juce::ValueTree& arrange
     return perf;
 }
 
+juce::MidiFile Arrangement::toMidi (const Performance& p, double fromPpq, double toPpq, double bpm)
+{
+    constexpr int ticksPerBeat = 960, channel = 10;
+    auto ticks = [&] (double ppq) { return (double) std::llround ((ppq - fromPpq) * ticksPerBeat); };
+    juce::MidiMessageSequence track;
+    track.addEvent (juce::MidiMessage::textMetaEvent (3, "The Drummer"), 0.0);
+    track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / bpm)), 0.0);
+    track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0.0);
+
+    // a note-off belongs to the note-on before it; one past the end is moved to the end
+    std::array<bool, 128> sounding {};
+    for (const auto& e : p.events)
+    {
+        if (e.ppq < fromPpq - 1.0e-9)
+            continue;
+        if (e.ppq > toPpq + 1.0)   // past the last note-off that can still belong to a note in range
+            break;
+        if (e.velocity > 0)
+        {
+            if (e.ppq >= toPpq)
+                continue;
+            sounding[e.note] = true;
+            track.addEvent (juce::MidiMessage::noteOn (channel, e.note, e.velocity), ticks (e.ppq));
+        }
+        else if (sounding[e.note])
+        {
+            sounding[e.note] = false;
+            track.addEvent (juce::MidiMessage::noteOff (channel, e.note), ticks (std::min (e.ppq, toPpq)));
+        }
+    }
+    for (int note = 0; note < 128; ++note)
+        if (sounding[(size_t) note])
+            track.addEvent (juce::MidiMessage::noteOff (channel, note), ticks (toPpq));
+    track.addEvent (juce::MidiMessage::endOfTrack(), ticks (toPpq));
+    track.updateMatchedPairs();
+
+    juce::MidiFile file;
+    file.setTicksPerQuarterNote (ticksPerBeat);
+    file.addTrack (track);
+    return file;
+}
+
 std::vector<int> Arrangement::followMap (const juce::ValueTree& arrangement)
 {
     std::vector<int> map;

@@ -30,6 +30,8 @@ SectionLane::SectionLane (JdrummerAudioProcessor& p)
         selection.add (all.front());
     update();
 
+    setTooltip ("Drag a section's edges to resize it, its body to move it, or out of the window to drop it "
+                "in your DAW as MIDI. Double-click a gap to add a section");
     addButton.setTooltip ("Add a section after the last one");
     addButton.onClick = [this]
     {
@@ -276,6 +278,13 @@ void SectionLane::mouseDrag (const juce::MouseEvent& e)
 {
     if (drag == Drag::none || ! dragged.isValid())
         return;
+    if (drag == Drag::move && (e.position.y < -24.0f || e.position.y > (float) getHeight() + 24.0f))
+    {
+        undo.undoCurrentTransactionOnly();   // out of the lane: the section goes back where it was
+        drag = Drag::none;
+        dragOut();
+        return;
+    }
     const int delta = juce::roundToInt ((e.position.x - e.mouseDownPosition.x) / (barX (1) - barX (0)));
     const int end = dragStart + dragLength;
     if (drag == Drag::move)
@@ -284,6 +293,35 @@ void SectionLane::mouseDrag (const juce::MouseEvent& e)
         Arrangement::setSpan (arrangement, dragged, std::min (dragStart + delta, end - 1), end, &undo);
     else
         Arrangement::setSpan (arrangement, dragged, dragStart, std::max (end + delta, dragStart + 1), &undo);
+}
+
+void SectionLane::dragOut()
+{
+    int from = std::numeric_limits<int>::max(), to = 0;
+    juce::StringArray names;
+    for (const auto& s : Arrangement::sections (arrangement))   // in song order
+        if (selection.contains (s))
+        {
+            from = std::min (from, startOf (s));
+            to = std::max (to, endOf (s));
+            names.add (s[id::name].toString());
+        }
+    if (to <= from)
+        return;
+
+    processor.rebuildPerformance();   // with the latest edits, exactly as it plays
+    const auto* style = processor.getLibrary().find (arrangement[id::drummer]);
+    const auto name = (style != nullptr ? style->name + " - " : juce::String()) + names.joinIntoString (", ");
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getChildFile ("the-drummer").getChildFile (juce::File::createLegalFileName (name) + ".mid");
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    {
+        juce::FileOutputStream out (file);
+        if (! out.openedOk() || ! Arrangement::toMidi (*processor.getPerformance(), from * 4.0, to * 4.0, processor.getTempo()).writeTo (out))
+            return;
+    }
+    juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
 }
 
 void SectionLane::mouseDoubleClick (const juce::MouseEvent& e)

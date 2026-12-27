@@ -482,6 +482,43 @@ void checkFollow()
     expect (simple[0] == (a & 0x5555) && simple[1] == (b & 0x5555), "simple follows only the 8ths");
 }
 
+// Drag to the DAW: the MIDI file of a section has exactly its notes, each
+// with a note-off, at the host's tempo.
+void checkMidiExport()
+{
+    Host h;
+    h.proc.rebuildPerformance();
+    const auto& perf = *h.proc.getPerformance();
+    const double from = 8 * 4.0, to = 16 * 4.0;   // the chorus
+    juce::MemoryOutputStream out;
+    expect (Arrangement::toMidi (perf, from, to, 97.0).writeTo (out), "the MIDI file is written");
+
+    juce::MidiFile file;
+    juce::MemoryInputStream in (out.getData(), out.getDataSize(), false);
+    file.readFrom (in);
+    const auto* track = file.getNumTracks() == 1 ? file.getTrack (0) : nullptr;
+    std::vector<std::pair<int, int>> got, want;   // (tick, note)
+    bool paired = track != nullptr, tempo = false;
+    if (track != nullptr)
+        for (int i = 0; i < track->getNumEvents(); ++i)
+        {
+            const auto& m = track->getEventPointer (i)->message;
+            if (m.isNoteOn())
+            {
+                got.push_back ({ (int) m.getTimeStamp(), m.getNoteNumber() });
+                paired = paired && track->getIndexOfMatchingKeyUp (i) >= 0 && m.getChannel() == 10;
+            }
+            tempo = tempo || (m.isTempoMetaEvent() && std::abs (m.getTempoSecondsPerQuarterNote() - 60.0 / 97.0) < 1.0e-4);
+        }
+    for (const auto& e : perf.events)
+        if (e.velocity > 0 && e.ppq >= from && e.ppq < to)
+            want.push_back ({ (int) std::llround ((e.ppq - from) * 960.0), e.note });
+    std::sort (got.begin(), got.end());
+    std::sort (want.begin(), want.end());
+    expect (! want.empty() && got == want && paired && tempo && file.getTimeFormat() == 960,
+            "dragged MIDI has the section's notes, note-offs and tempo (" + juce::String ((int) got.size()) + " notes)");
+}
+
 // One 4-bar section per preset, at the drummer's tempo and with its kit.
 int renderDrummer (const juce::String& drummerId, const juce::File& wavFile)
 {
@@ -539,6 +576,7 @@ int main (int argc, char** argv)
         checkEditor();
         checkEngine();
         checkFollow();
+        checkMidiExport();
         std::printf ("%s\n", failures == 0 ? "all checks passed" : "CHECKS FAILED");
         return failures == 0 ? 0 : 1;
     }

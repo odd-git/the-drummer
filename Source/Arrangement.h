@@ -38,6 +38,10 @@ namespace Arrangement
     std::vector<int> followMap (const juce::ValueTree& arrangement);
     void setFollowBar (juce::ValueTree arrangement, int bar, int steps);
 
+    // The notes of [fromPpq, toPpq) as a one-track MIDI file starting at 0, on
+    // channel 10 at `bpm`: what the drummer plays there, for the DAW.
+    juce::MidiFile toMidi (const Performance&, double fromPpq, double toPpq, double bpm);
+
     // Editing. Sections never overlap; the gaps between them are silence.
     std::vector<juce::ValueTree> sections (const juce::ValueTree& arrangement);   // by start
     int nextSeed (const juce::ValueTree& arrangement);

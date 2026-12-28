@@ -81,6 +81,8 @@ std::shared_ptr<Performance> Arrangement::render (const juce::ValueTree& arrange
         if (bars <= 0)
             continue;
         const auto s = settingsOf (section);
+        if (section.hasProperty (id::clip))
+            perf->linked.push_back ({ start * 4.0, (start + bars) * 4.0 });
         std::vector<juce::uint16> heard;
         if (s.follow)
             for (int bar = start; bar < start + bars; ++bar)
@@ -105,8 +107,11 @@ juce::MidiFile Arrangement::toMidi (const Performance& p, double fromPpq, double
     auto ticks = [&] (double ppq) { return (double) std::llround ((ppq - fromPpq) * ticksPerBeat); };
     juce::MidiMessageSequence track;
     track.addEvent (juce::MidiMessage::textMetaEvent (3, "The Drummer"), 0.0);
-    track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / bpm)), 0.0);
-    track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0.0);
+    if (bpm > 0.0)
+    {
+        track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / bpm)), 0.0);
+        track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0.0);
+    }
 
     // a note-off belongs to the note-on before it; one past the end is moved to the end
     std::array<bool, 128> sounding {};
@@ -202,6 +207,7 @@ juce::ValueTree Arrangement::addSection (juce::ValueTree arrangement, int bar, j
      .setProperty (id::start, juce::jmax (0, bar), nullptr)
      .setProperty (id::length, juce::jmin (8, room), nullptr)
      .setProperty (id::seed, nextSeed (arrangement), nullptr);
+    s.removeProperty (id::clip, nullptr);
     arrangement.appendChild (s, um);
     return s;
 }
@@ -209,17 +215,23 @@ juce::ValueTree Arrangement::addSection (juce::ValueTree arrangement, int bar, j
 juce::ValueTree Arrangement::duplicateSection (juce::ValueTree arrangement, juce::ValueTree section, juce::UndoManager* um)
 {
     const int end = (int) section[id::start] + (int) section[id::length], length = section[id::length];
+    for (const auto& s : sections (arrangement))
+        if ((int) s[id::start] >= end && s.hasProperty (id::clip))
+            return {};
     for (auto& s : sections (arrangement))
         if ((int) s[id::start] >= end)
             s.setProperty (id::start, (int) s[id::start] + length, um);
     auto copy = section.createCopy();
     copy.setProperty (id::start, end, nullptr);
+    copy.removeProperty (id::clip, nullptr);
     arrangement.appendChild (copy, um);
     return copy;
 }
 
 void Arrangement::setSpan (juce::ValueTree arrangement, juce::ValueTree section, int start, int end, juce::UndoManager* um)
 {
+    if (section.hasProperty (id::clip))
+        return;
     const int current = section[id::start], length = section[id::length];
     int previousEnd = 0, nextStart = std::numeric_limits<int>::max();
     for (const auto& s : sections (arrangement))

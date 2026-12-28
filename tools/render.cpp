@@ -3,6 +3,9 @@
 //   jdrummer_render --snapshot ui.png        save a PNG of the editor
 //   jdrummer_render --drummer <id> out.wav   one 4-bar section per preset, at the
 //                                            drummer's tempo, with its kit
+//   jdrummer_render --soundcraft-check PORT  link clips in a SoundCraft started with
+//                                            --control PORT, on its first track playing
+//                                            The Drummer (a test session: it edits it)
 //   jdrummer_render [seconds] [bpm] [out.wav] render the default arrangement with
 //                                            the host transport playing from bar 1
 #include "PluginProcessor.h"
@@ -541,6 +544,195 @@ void checkMidiExport()
 }
 
 // One 4-bar section per preset, at the drummer's tempo and with its kit.
+// (tick, note, velocity) of every note-on in a one-track MIDI file
+std::vector<std::array<int, 3>> notesOf (const juce::MemoryBlock& midi)
+{
+    juce::MidiFile file;
+    juce::MemoryInputStream in (midi, false);
+    file.readFrom (in);
+    std::vector<std::array<int, 3>> notes;
+    if (const auto* track = file.getNumTracks() == 1 ? file.getTrack (0) : nullptr)
+        for (const auto* e : *track)
+            if (e->message.isNoteOn())
+                notes.push_back ({ (int) e->message.getTimeStamp(), e->message.getNoteNumber(), e->message.getVelocity() });
+    std::sort (notes.begin(), notes.end());
+    return notes;
+}
+
+void checkLinked()
+{
+    namespace id = Arrangement::id;
+    Host h;
+    auto arrangement = h.proc.getArrangement();
+    const auto all = Arrangement::sections (arrangement);
+    auto verse = all[0], chorus = all[1];
+    chorus.setProperty (id::clip, "new", nullptr);
+    h.proc.rebuildPerformance();
+    const auto& perf = *h.proc.getPerformance();
+    expect (perf.linked.size() == 1 && perf.linked[0] == std::pair (32.0, 64.0) && perf.isLinked (32.0)
+                && ! perf.isLinked (64.0) && ! perf.isLinked (31.99),
+            "a linked section's bars are marked for its clip");
+
+    const auto clips = SoundCraftLink::clipsOf (arrangement, perf);
+    juce::MidiFile file;
+    juce::MemoryInputStream in (clips.count (8) ? clips.at (8).midi : juce::MemoryBlock(), false);
+    file.readFrom (in);
+    bool tempo = false;
+    for (const auto* e : file.getNumTracks() == 1 ? *file.getTrack (0) : juce::MidiMessageSequence())
+        tempo = tempo || e->message.isTempoMetaEvent() || e->message.isTimeSignatureMetaEvent();
+    expect (clips.size() == 1 && clips.at (8).bars == 8 && clips.at (8).written == "new" && ! tempo
+                && ! notesOf (clips.at (8).midi).empty(),
+            "the linked clip has the chorus's notes and no tempo, which would set the song's");
+
+    Arrangement::setSpan (arrangement, chorus, 10, 18, nullptr);
+    const bool stays = (int) chorus[id::start] == 8 && (int) chorus[id::length] == 8;
+    const bool noDuplicate = ! Arrangement::duplicateSection (arrangement, verse, nullptr).isValid();
+    const auto copy = Arrangement::duplicateSection (arrangement, chorus, nullptr);
+    const auto added = Arrangement::addSection (arrangement, 30, nullptr);   // after the copy (16-24)
+    expect (stays && noDuplicate && copy.isValid() && ! copy.hasProperty (id::clip) && added.isValid() && ! added.hasProperty (id::clip),
+            "a linked section stays put, and copies of it are not linked");
+}
+
+// SoundCraft's control channel, from outside: the check's own view of the session.
+struct SoundCraftClient
+{
+    juce::StreamingSocket socket;
+    bool connect (int port) { return socket.connect ("127.0.0.1", port, 2000); }
+    juce::var call (const juce::String& method, const juce::var& params = {})
+    {
+        return SoundCraftLink::request (socket, method, params, 10000)["result"];
+    }
+    juce::var execute (const juce::String& command, const juce::var& params)
+    {
+        return call ("engine.execute", SoundCraftLink::object ({ { "command", command }, { "params", params } }));
+    }
+    // track's clips by start sample: id, and the notes as (tick, note, velocity)
+    std::map<juce::int64, std::pair<int, std::vector<std::array<int, 3>>>> clips (int track)
+    {
+        std::map<juce::int64, std::pair<int, std::vector<std::array<int, 3>>>> out;
+        const auto session = call ("session.inspect");   // kept: getArray() points into it
+        if (auto* tracks = session["tracks"].getArray())
+            for (const auto& t : *tracks)
+                if ((int) t["id"] == track)
+                    if (auto* cs = t["clips"].getArray())
+                        for (const auto& c : *cs)
+                        {
+                            std::vector<std::array<int, 3>> notes;
+                            const auto listed = execute ("midi.notes", SoundCraftLink::object ({ { "clip", c["id"] } }));
+                            if (auto* ns = listed["notes"].getArray())
+                                for (const auto& n : *ns)
+                                    notes.push_back ({ (int) n["start"], (int) n["pitch"], (int) n["velocity"] });
+                            std::sort (notes.begin(), notes.end());
+                            out[(juce::int64) c["start"]] = { (int) c["id"], notes };
+                        }
+        return out;
+    }
+};
+
+// The newest `n` steps of SoundCraft's undo history (oldest first, 64 at most).
+juce::String newestSteps (const juce::var& history, int n)
+{
+    juce::StringArray steps;
+    for (int i = std::max (0, history.size() - n); i < history.size(); ++i)
+        steps.add (history[i].toString());
+    return steps.joinIntoString (", ");
+}
+
+int soundcraftCheck (int port)
+{
+    namespace id = Arrangement::id;
+    SoundCraftClient sc;
+    SoundCraftLink link (port);
+    std::map<int, juce::String> written;
+    std::set<int> gone;
+    int writes = 0;
+    link.onWritten = [&] (int bar, const juce::String& w) { written[bar] = w; ++writes; };
+    link.onGone = [&] (int bar) { gone.insert (bar); };
+    auto waitFor = [&] (auto done, int ms)
+    {
+        for (const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms; ! done() && juce::Time::getMillisecondCounter() < end;)
+        {
+            juce::Thread::sleep (10);
+            link.handleUpdateNowIfNeeded();
+        }
+        return done();
+    };
+
+    std::vector<SoundCraftLink::Track> tracks;
+    expect (sc.connect (port) && waitFor ([&] { return ! (tracks = link.tracks()).empty(); }, 5000),
+            "SoundCraft answers on port " + juce::String (port) + " and has a track playing The Drummer");
+    if (tracks.empty())
+        return 1;
+    const int track = tracks[0].id;
+    const auto session = sc.call ("session.inspect");
+    const auto tempoBefore = juce::JSON::toString (session["tempo"], true);
+    const double samplesPerBar = 4.0 * 60.0 / (double) session["tempo"][0]["bpm"] * (double) session["sample_rate"];
+    auto startOf = [&] (int bar) { return (juce::int64) std::llround (bar * samplesPerBar); };
+    sc.execute ("edit.clear", SoundCraftLink::object ({ { "tracks", juce::Array<juce::var> { track } },
+                                                        { "start", "bars_beats:1|1|000" }, { "end", "bars_beats:33|1|000" } }));
+
+    // the default song, both sections linked
+    Host h;
+    auto arrangement = h.proc.getArrangement();
+    auto verse = Arrangement::sections (arrangement)[0];
+    for (auto s : Arrangement::sections (arrangement))
+        s.setProperty (id::clip, "new", nullptr);
+    auto push = [&]
+    {
+        h.proc.rebuildPerformance();
+        auto clips = SoundCraftLink::clipsOf (arrangement, *h.proc.getPerformance());
+        link.setClips (track, clips);
+        return clips;
+    };
+    auto same = [&] (const std::map<int, SoundCraftLink::Clip>& want, int bar)
+    {
+        const auto got = sc.clips (track);
+        const auto it = got.find (startOf (bar));
+        return it != got.end() && it->second.second == notesOf (want.at (bar).midi);
+    };
+
+    auto t0 = juce::Time::getMillisecondCounter();
+    auto want = push();
+    bool done = waitFor ([&] { return written.size() == 2; }, 10000) && same (want, 0) && same (want, 8);
+    expect (done, "both sections are written as clips, note for note (" + juce::String (juce::Time::getMillisecondCounter() - t0) + " ms)");
+    const int chorusClip = sc.clips (track)[startOf (8)].first;
+
+    verse.setProperty ("x", 0.9f, nullptr);
+    const auto before = written[0];
+    t0 = juce::Time::getMillisecondCounter();
+    want = push();
+    done = waitFor ([&] { return written[0] != before; }, 10000) && same (want, 0) && sc.clips (track)[startOf (8)].first == chorusClip;
+    expect (done, "an edit rewrites only its clip (" + juce::String (juce::Time::getMillisecondCounter() - t0) + " ms"
+                + "; undo: " + newestSteps (sc.execute ("engine.history", {})["undo"], 4) + ")");
+
+    const int writesBefore = writes;
+    for (int i = 0; i < 10; ++i)   // a drag: a new X every 20 ms
+    {
+        verse.setProperty ("x", 0.1f + 0.08f * (float) i, nullptr);
+        want = push();
+        waitFor ([] { return false; }, 20);
+    }
+    const auto last = SoundCraftLink::hashOf (want.at (0).midi);
+    done = waitFor ([&] { return written[0] == last; }, 10000) && same (want, 0) && writes - writesBefore < 10;
+    expect (done, "a drag ends on its last notes, skipping the ones in between (" + juce::String (writes - writesBefore) + " writes for 10 moves)");
+    expect (juce::JSON::toString (sc.call ("session.inspect")["tempo"], true) == tempoBefore, "the session keeps its tempo");
+
+    // the chorus unlinked: its clip goes
+    arrangement.getChild (1).removeProperty (id::clip, nullptr);   // sections are in order in the default song
+    push();
+    expect (waitFor ([&] { return sc.clips (track).count (startOf (8)) == 0; }, 5000), "unlinking removes the clip");
+
+    // the verse's clip deleted in SoundCraft: the next edit finds it gone
+    sc.execute ("edit.clear", SoundCraftLink::object ({ { "tracks", juce::Array<juce::var> { track } },
+                                                        { "start", "bars_beats:1|1|000" }, { "end", "bars_beats:9|1|000" } }));
+    verse.setProperty ("x", 0.5f, nullptr);
+    push();
+    expect (waitFor ([&] { return gone.count (0) > 0; }, 5000), "a clip deleted in SoundCraft unlinks its section");
+
+    std::printf ("%s\n", failures == 0 ? "all checks passed" : "CHECKS FAILED");
+    return failures == 0 ? 0 : 1;
+}
+
 int renderDrummer (const juce::String& drummerId, const juce::File& wavFile)
 {
     Host h;
@@ -598,9 +790,13 @@ int main (int argc, char** argv)
         checkEngine();
         checkFollow();
         checkMidiExport();
+        checkLinked();
         std::printf ("%s\n", failures == 0 ? "all checks passed" : "CHECKS FAILED");
         return failures == 0 ? 0 : 1;
     }
+
+    if (first == "--soundcraft-check" && argc > 2)
+        return soundcraftCheck (juce::String (argv[2]).getIntValue());
 
     if (first == "--drummer" && argc > 3)
         return renderDrummer (argv[2], juce::File::getCurrentWorkingDirectory().getChildFile (argv[3]));

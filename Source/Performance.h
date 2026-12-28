@@ -18,6 +18,12 @@ struct Performance
 {
     std::vector<DrumEvent> events;
     double lengthPpq = 0;   // end of the last section, used to loop the preview
+    std::vector<std::pair<double, double>> linked;   // [from, to) a DAW clip plays while the host does
+
+    bool isLinked (double ppq) const
+    {
+        return std::any_of (linked.begin(), linked.end(), [ppq] (const auto& r) { return ppq >= r.first && ppq < r.second; });
+    }
 
     void sort()
     {

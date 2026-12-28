@@ -48,6 +48,7 @@ target_sources(jdrummer
         Source/PerformanceEngine.cpp
         Source/Arrangement.cpp
         Source/Follow.cpp
+        Source/SoundCraftLink.cpp
         Source/Components/KitSelector.cpp
         Source/Components/DrumPad.cpp
         Source/Components/DrumPadGrid.cpp

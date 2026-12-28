@@ -45,6 +45,25 @@ replaces its loop browser with a drummer that is generated from the
   drop it on a track: you get a MIDI clip with exactly the notes the drummer
   plays there (all selected sections, gaps included), General MIDI drum notes
   on channel 10. The plugin also sends everything it plays to its MIDI output.
+- **Linked clips in SoundCraft.** Right-click a section and pick *Link to a
+  SoundCraft clip*. The plugin puts the section's notes in a MIDI clip on its
+  own track and rewrites the clip every time the section changes, while you
+  drag the XY pad as well. When SoundCraft plays, the clip plays those bars
+  and the plugin skips them; the plugin's own Play still plays them. A linked
+  section is marked SC and can't be moved or resized. *Unlink* or deleting the
+  section removes the clip. If you delete or move the clip in SoundCraft, the
+  section is unlinked at its next change and plays from the plugin again.
+  Things to know:
+  - each rewrite adds 4 steps to SoundCraft's undo history, which keeps 64;
+  - a rewrite replaces whatever else is in those bars on the drummer's track;
+  - a rewrite takes about a quarter of a second while SoundCraft is in use, and
+    several seconds when it has sat idle or minimized for a while, because it
+    then answers once a second.
+
+  The link uses SoundCraft's control channel, which is off unless SoundCraft
+  starts with a port: `soundcraft --control 7800`. To have it on every time,
+  put `SOUNDCRAFT_CONTROL_PORT=7800` in a file such as
+  `~/.config/environment.d/soundcraft.conf` and log in again.
 - **Kit view.** Choose and search the kits, play the pads, set volume, pan,
   mute and solo for each piece. Each piece can also go to its own output for
   mixing in the DAW.
@@ -112,7 +131,10 @@ Linux.
 runs the self-checks: sample-accurate timing against the transport, seeks and
 loops, the drummer engine (same seed gives the same part, busier never plays
 fewer notes, fills, ghost notes, pieces turned off, swing, presets and locks),
-section editing, saved state, Follow and the MIDI export.
+section editing, saved state, Follow, the MIDI export and linked sections.
+`--soundcraft-check PORT` tests the linked clips against a SoundCraft started
+with `--control PORT`, on its first track playing The Drummer. It rewrites that
+track, so use a test session.
 `--drummer <id> out.wav` renders one 4-bar section per preset of a drummer, and
 `--snapshot ui.png` saves a picture of both views.
 

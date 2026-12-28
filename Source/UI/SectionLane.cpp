@@ -29,9 +29,11 @@ SectionLane::SectionLane (JdrummerAudioProcessor& p)
     if (! all.empty())
         selection.add (all.front());
     update();
+    processor.getSoundCraftLink().tracks();   // look again, for the menu
 
     setTooltip ("Drag a section's edges to resize it, its body to move it, or out of the window to drop it "
-                "in your DAW as MIDI. Double-click a gap to add a section");
+                "in your DAW as MIDI. Double-click a gap to add a section. A section marked SC plays from "
+                "its SoundCraft clip, which follows your edits; it stays where it is");
     addButton.setTooltip ("Add a section after the last one");
     addButton.onClick = [this]
     {
@@ -238,12 +240,19 @@ void SectionLane::paintSection (juce::Graphics& g, const juce::ValueTree& s)
     g.setColour (Theme::text);
     g.setFont (Theme::font (12.0f, true));
     g.drawText (s[id::name].toString(), r.reduced (6.0f, 2.0f).withHeight (16.0f), juce::Justification::left, true);
+    if (s.hasProperty (id::clip))   // linked: "SC...", until SoundCraft has the notes
+    {
+        g.setColour (Theme::accent);
+        g.setFont (Theme::font (10.0f, true));
+        g.drawText (s[id::clip].toString() == "new" ? "SC..." : "SC", r.reduced (6.0f, 3.0f).withHeight (14.0f),
+                    juce::Justification::right);
+    }
 }
 
 void SectionLane::mouseMove (const juce::MouseEvent& e)
 {
     const auto s = sectionAt (e.position);
-    const auto kind = s.isValid() ? dragKind (s, e.position.x) : Drag::none;
+    const auto kind = s.isValid() && ! s.hasProperty (id::clip) ? dragKind (s, e.position.x) : Drag::none;
     setMouseCursor (kind == Drag::left || kind == Drag::right ? juce::MouseCursor::LeftRightResizeCursor
                                                               : juce::MouseCursor::NormalCursor);
 }
@@ -357,10 +366,15 @@ void SectionLane::showMenu (const juce::ValueTree& section, int bar)
         names.addSeparator();
         names.addItem ("Other name...", [this, section] { startRename (section); });
         menu.addSubMenu ("Rename", names);
-        menu.addItem ("Duplicate", [this, section]
+        const auto all = Arrangement::sections (arrangement);
+        const bool movesLinked = std::any_of (all.begin(), all.end(), [&] (const juce::ValueTree& s)
+                                              { return startOf (s) >= endOf (section) && s.hasProperty (id::clip); });
+        menu.addItem (movesLinked ? "Duplicate (a linked section after it can't move)" : "Duplicate", ! movesLinked, false,
+                      [this, section]
         {
             undo.beginNewTransaction();
-            select (Arrangement::duplicateSection (arrangement, section, &undo), false);
+            if (auto copy = Arrangement::duplicateSection (arrangement, section, &undo); copy.isValid())
+                select (copy, false);
         });
         menu.addItem ("Refresh (play it another way)", [this]
         {
@@ -368,6 +382,34 @@ void SectionLane::showMenu (const juce::ValueTree& section, int bar)
             for (auto s : selection)
                 s.setProperty (id::seed, Arrangement::nextSeed (arrangement), &undo);
         });
+        menu.addSeparator();
+        auto setLinked = [this] (int track)   // 0 unlinks: SoundCraft loses the clip
+        {
+            undo.beginNewTransaction();
+            if (track > 0)
+                arrangement.setProperty (id::clipTrack, track, &undo);
+            for (auto s : selection)
+                if (track == 0)
+                    s.removeProperty (id::clip, &undo);
+                else if (! s.hasProperty (id::clip))
+                    s.setProperty (id::clip, "new", &undo);
+        };
+        auto& link = processor.getSoundCraftLink();
+        if (section.hasProperty (id::clip))
+            menu.addItem ("Unlink from SoundCraft (removes the clip)", [setLinked] { setLinked (0); });
+        else if (! link.isEnabled())
+            menu.addItem ("Link to a SoundCraft clip (needs SoundCraft with a control port)", false, false, nullptr);
+        else if (const auto tracks = link.tracks(); tracks.empty())
+            menu.addItem ("Link to a SoundCraft clip (SoundCraft is not answering)", false, false, nullptr);
+        else if (tracks.size() == 1)
+            menu.addItem ("Link to a SoundCraft clip", [setLinked, track = tracks[0].id] { setLinked (track); });
+        else
+        {
+            juce::PopupMenu on;
+            for (const auto& t : tracks)
+                on.addItem (t.name, [setLinked, track = t.id] { setLinked (track); });
+            menu.addSubMenu ("Link to a SoundCraft clip on", on);
+        }
         menu.addSeparator();
         menu.addItem (selection.size() > 1 ? "Delete sections" : "Delete", [this] { deleteSelected(); });
     }

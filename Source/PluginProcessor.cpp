@@ -65,6 +65,26 @@ JdrummerAudioProcessor::JdrummerAudioProcessor()
     if (style != nullptr)
         setPreviewTempo (style->tempo);
     arrangement.addListener (this);
+
+    // the clip's notes are written, or the clip is gone and the section plays here again
+    auto linkedAt = [this] (int bar)
+    {
+        for (auto s : Arrangement::sections (arrangement))
+            if ((int) s[Arrangement::id::start] == bar && s.hasProperty (Arrangement::id::clip))
+                return s;
+        return juce::ValueTree();
+    };
+    link.onWritten = [linkedAt] (int bar, const juce::String& written)
+    {
+        if (auto s = linkedAt (bar); s.isValid())
+            s.setProperty (Arrangement::id::clip, written, nullptr);
+    };
+    link.onGone = [linkedAt] (int bar)
+    {
+        if (auto s = linkedAt (bar); s.isValid())
+            s.removeProperty (Arrangement::id::clip, nullptr);
+    };
+
     rebuildPerformance();
     setPreviewLoop (0.0, performance->lengthPpq);   // the editor narrows it to the selected sections
     startTimerHz (5);
@@ -81,6 +101,8 @@ void JdrummerAudioProcessor::rebuildPerformance()
 {
     auto p = Arrangement::render (arrangement, *library);
     setPerformance (std::move (p));
+    if (link.isEnabled())
+        link.setClips (arrangement[Arrangement::id::clipTrack], SoundCraftLink::clipsOf (arrangement, *performance));
 }
 
 void JdrummerAudioProcessor::setDrummer (const juce::String& id)
@@ -133,7 +155,7 @@ void JdrummerAudioProcessor::addBlockEvent (BlockEvent e)
 // Adds the performance events of [fromPpq, toPpq) at their sample offsets. The
 // window is shifted by half a sample so an event belongs to the block its
 // rounded sample falls in: none is lost or doubled at block boundaries.
-void JdrummerAudioProcessor::collectGenerated (double fromPpq, double toPpq, double samplesPerPpq, int sampleBase)
+void JdrummerAudioProcessor::collectGenerated (double fromPpq, double toPpq, double samplesPerPpq, int sampleBase, bool skipLinked)
 {
     if (audioPerformance == nullptr || toPpq <= fromPpq)
         return;
@@ -142,8 +164,9 @@ void JdrummerAudioProcessor::collectGenerated (double fromPpq, double toPpq, dou
     auto it = std::lower_bound (ev.begin(), ev.end(), fromPpq - half,
                                 [] (const DrumEvent& e, double p) { return e.ppq < p; });
     for (; it != ev.end() && it->ppq < toPpq - half; ++it)
-        addBlockEvent ({ sampleBase + std::max (0, (int) std::lround ((it->ppq - fromPpq) * samplesPerPpq)),
-                         it->note, it->velocity, true });
+        if (! (skipLinked && audioPerformance->isLinked (it->ppq)))   // a linked clip plays those
+            addBlockEvent ({ sampleBase + std::max (0, (int) std::lround ((it->ppq - fromPpq) * samplesPerPpq)),
+                           it->note, it->velocity, true });
 }
 
 void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -193,7 +216,7 @@ void JdrummerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         }
         if (isSidechainOn())
             follow.process (getBusBuffer (buffer, true, 0), from, samplesPerPpq);
-        collectGenerated (from, from + blockPpq, samplesPerPpq, 0);
+        collectGenerated (from, from + blockPpq, samplesPerPpq, 0, link.isEnabled());   // elsewhere no clip plays them
         expectedPpq = from + blockPpq;
         playPositionPpq = from;
         previewPpq = 0.0;

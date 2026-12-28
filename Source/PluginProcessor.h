@@ -4,6 +4,7 @@
 #include "SoundFontManager.h"
 #include "Arrangement.h"
 #include "Follow.h"
+#include "SoundCraftLink.h"
 #include <array>
 #include <atomic>
 
@@ -88,6 +89,9 @@ public:
     void pollFollow();
     juce::VST3ClientExtensions* getVST3ClientExtensions() override;
 
+    // Clips in SoundCraft that play linked sections (see Arrangement.h).
+    SoundCraftLink& getSoundCraftLink() { return link; }
+
     // Editor size relative to its base size, kept with the project.
     void setUiScale (float s) { uiScale = s; }
     float getUiScale() const { return uiScale; }
@@ -95,7 +99,7 @@ public:
 private:
     struct BlockEvent { int offset; juce::uint8 note, velocity; bool toMidiOut; };
 
-    void collectGenerated (double fromPpq, double toPpq, double samplesPerPpq, int sampleBase);
+    void collectGenerated (double fromPpq, double toPpq, double samplesPerPpq, int sampleBase, bool skipLinked = false);
     void handleAsyncUpdate() override { rebuildPerformance(); }
     void timerCallback() override { pollFollow(); }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { triggerAsyncUpdate(); }
@@ -132,6 +136,8 @@ private:
 
     std::array<std::atomic<juce::uint64>, 2> triggered {};
     std::atomic<float> uiScale { 1.0f };
+
+    SoundCraftLink link;   // last: its worker stops before anything it reports to goes
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JdrummerAudioProcessor)
 };

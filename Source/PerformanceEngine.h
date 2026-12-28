@@ -40,6 +40,9 @@ namespace PerformanceEngine
                                           const SectionSettings&, int bars, bool afterFill,
                                           const std::vector<juce::uint16>& heard = {});
 
+    // Soft (y = 0) to loud (y = 1): in the middle the velocity stays as recorded.
+    juce::uint8 loudness (float velocity, float y);
+
     // Sorts the note-ons and adds a note-off after each.
     void finish (Performance&);
 }

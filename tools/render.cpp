@@ -354,6 +354,27 @@ void checkEngine()
     expect (tomsTime == n, "toms keep time instead of the hi-hat" + all (tomsTime));
     expect (halfDouble == n, "half and double time halve and double kick & snare" + all (halfDouble));
 
+    // soft to loud: as recorded in the middle, never quieter as y rises, ~10 dB on a typical hit
+    {
+        bool identity = true, rising = true;
+        for (int v = 1; v <= 127; ++v)
+        {
+            identity = identity && PerformanceEngine::loudness ((float) v, 0.5f) == v;
+            int prev = 0;
+            for (float y = 0.0f; y <= 1.0001f; y += 0.05f)
+            {
+                const int now = PerformanceEngine::loudness ((float) v, y);
+                rising = rising && now >= prev;
+                prev = now;
+            }
+        }
+        const int soft = PerformanceEngine::loudness (100.0f, 0.0f), loud = PerformanceEngine::loudness (100.0f, 1.0f);
+        const double db = 20.0 * std::log10 ((double) loud / soft);
+        expect (identity && rising && db >= 9.0 && db <= 11.5,
+                "dynamics: a hit of 100 goes " + juce::String (soft) + " soft to " + juce::String (loud) + " loud ("
+                    + juce::String (db, 1) + " dB), as recorded in the middle");
+    }
+
     // swing moves only the odd 8ths (or 16ths): a quantized drummer shows it exactly
     const auto* kai = lib.find ("elec-kai");
     bool swingOk = kai != nullptr;

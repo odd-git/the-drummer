@@ -20,13 +20,6 @@ namespace
         return h.note == 38 && h.vel < PerformanceEngine::ghostVelocity;
     }
 
-    // Soft -> loud as a power curve: y = 0.5 leaves the velocities as played.
-    juce::uint8 loudness (float vel, float y)
-    {
-        const float v = 127.0f * std::pow (juce::jlimit (1.0f, 127.0f, vel) / 127.0f, std::pow (2.0f, 1.0f - 2.0f * y));
-        return (juce::uint8) juce::jlimit (1, 127, juce::roundToInt (v));
-    }
-
     double swung (double pos, const SectionSettings& s)
     {
         if (s.swing <= 0.0f)
@@ -234,6 +227,20 @@ std::vector<DrumEvent> PerformanceEngine::renderSection (const DrummerStyle& sty
         }
     }
     return out;
+}
+
+juce::uint8 PerformanceEngine::loudness (float vel, float y)
+{
+    // Tuning: how far soft goes down, how far loud lifts the quiet hits. The
+    // kit plays velocity as linear gain, so a hit of 100 is 35 when soft and
+    // 115 when loud: about 10 dB.
+    constexpr float softDb = -9.0f, loudExponent = 0.4f;
+    float v = juce::jlimit (1.0f, 127.0f, vel);
+    if (y < 0.5f)
+        v *= juce::Decibels::decibelsToGain (softDb * (1.0f - 2.0f * y));                         // accents kept
+    else
+        v = 127.0f * std::pow (v / 127.0f, 1.0f + (loudExponent - 1.0f) * (2.0f * y - 1.0f));   // quiet hits rise
+    return (juce::uint8) juce::jlimit (1, 127, juce::roundToInt (v));
 }
 
 void PerformanceEngine::finish (Performance& p)
